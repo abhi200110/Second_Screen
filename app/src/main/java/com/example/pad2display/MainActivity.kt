@@ -226,6 +226,17 @@ fun DiagnosticScreen(
         p2pController.refreshDiagnostics()
     }
 
+    // Auto-prompt missing runtime permissions on startup
+    LaunchedEffect(Unit) {
+        val missing = requiredPermissions.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            addLog("Requesting ${missing.size} missing runtime permissions...")
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     // Periodic diagnostics refresh
     LaunchedEffect(Unit) {
         while (true) {
