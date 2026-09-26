@@ -159,10 +159,26 @@ class RtspServer(
         serverJob = scope.launch {
             var ss: ServerSocket? = null
             try {
-                ss = ServerSocket()
-                ss.reuseAddress = true
-                ss.bind(InetSocketAddress("0.0.0.0", port))
-                serverSocket = ss
+                // Retry bind with backoff in case port was recently released (eliminates EADDRINUSE race)
+                var bindSuccess = false
+                var lastBindEx: Exception? = null
+                for (attempt in 1..5) {
+                    try {
+                        val candidate = ServerSocket()
+                        candidate.reuseAddress = true
+                        candidate.bind(InetSocketAddress("0.0.0.0", port))
+                        ss = candidate
+                        serverSocket = ss
+                        bindSuccess = true
+                        break
+                    } catch (e: Exception) {
+                        lastBindEx = e
+                        delay(250)
+                    }
+                }
+                if (!bindSuccess || ss == null) {
+                    throw lastBindEx ?: IllegalStateException("Failed to bind RTSP ServerSocket to port $port")
+                }
 
                 _engineState.value = _engineState.value.copy(
                     isRunning = true,

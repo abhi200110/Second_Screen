@@ -166,9 +166,12 @@ fun DiagnosticScreen(
             addLog("P2P Discovery: $msg")
         }
         while (true) {
-            delay(15000)
-            if (!p2pData.isDiscoveryActive) {
-                p2pController.startDiscovery { _, _ -> }
+            // Android Wi-Fi Direct scans time out after 120s; refresh periodically to keep P2P discovery active
+            delay(40000)
+            p2pController.startDiscovery { success, msg ->
+                if (!success && !msg.contains("BUSY", ignoreCase = true)) {
+                    addLog("P2P Discovery Refresh: $msg")
+                }
             }
         }
     }
