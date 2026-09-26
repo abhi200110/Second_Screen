@@ -157,25 +157,18 @@ fun DiagnosticScreen(
         }
     }
 
-    // Synchronize discovery state with selected connection mode
-    LaunchedEffect(selectedMode) {
-        if (selectedMode == MirrorConnectionMode.DIRECT_P2P) {
-            p2pController.configureWfdSink(true) { success, msg ->
-                addLog("WFD Sink (Direct P2P): $msg")
-            }
-            p2pController.startDiscovery { success, msg ->
-                addLog("P2P Discovery: $msg")
-            }
-            while (true) {
-                delay(15000)
-                if (!p2pData.isDiscoveryActive && selectedMode == MirrorConnectionMode.DIRECT_P2P) {
-                    p2pController.startDiscovery { _, _ -> }
-                }
-            }
-        } else {
-            // When in Wi-Fi Router mode (MS-MICE), discovery is handled via mDNS / DNS-SD
-            if (p2pData.isDiscoveryActive) {
-                p2pController.stopDiscovery { _, _ -> }
+    // Keep P2P discovery active continuously so device is always discoverable by Windows
+    LaunchedEffect(Unit) {
+        p2pController.configureWfdSink(true) { success, msg ->
+            addLog("WFD Sink: $msg")
+        }
+        p2pController.startDiscovery { success, msg ->
+            addLog("P2P Discovery: $msg")
+        }
+        while (true) {
+            delay(15000)
+            if (!p2pData.isDiscoveryActive) {
+                p2pController.startDiscovery { _, _ -> }
             }
         }
     }
