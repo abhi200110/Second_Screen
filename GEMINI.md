@@ -459,3 +459,14 @@ sequenceDiagram
   - Passed `./gradlew.bat test` (100% pass across all variants), `./gradlew.bat assembleDebug`, and `./gradlew.bat assembleRelease`.
   - Installed and verified live on physical OnePlus Pad 2 (`4a0a11c1`).
 
+### UIBC Touch Click Precision & Auto-Dismiss Overlay Fix (Completed)
+- **Cursor Positioning Before Mouse Down (`MainActivity.kt`)**:
+  - Identified that Windows User-Mode Driver Framework (`WUDFHost.exe` / `Miracast display port driver V3`) updates mouse cursor positioning and hover states upon receiving `MOUSE_MOVE_TOUCH_MOVE`.
+  - During stationary taps on the Android touchscreen, Android only emits `ACTION_DOWN` followed by `ACTION_UP` without any intermediate move events.
+  - Without a prior move event, Windows processed button down events at whatever location the mouse was previously parked (or at default `(0, 0)`), preventing single or double taps from clicking the intended app icon or UI button.
+  - Resolved by dispatching `GenericInputType.MOUSE_MOVE_TOUCH_MOVE` immediately before `GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN`, ensuring the Windows cursor snaps to the exact target coordinates prior to the left button down event.
+- **Controls Overlay Auto-Dismissal (`MainActivity.kt`)**:
+  - Added a `LaunchedEffect(showControls)` timer that automatically hides the top control banner after 4 seconds of inactivity.
+  - Prevents the large overlay card from permanently obstructing apps, browser tabs, or window titlebars in the upper half of the Windows desktop.
+  - Full controls can be recalled instantly via the top-right floating mini-button or a 3-finger tap gesture.
+
