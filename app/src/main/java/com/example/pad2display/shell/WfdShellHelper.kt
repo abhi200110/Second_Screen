@@ -114,30 +114,9 @@ object WfdShellHelper {
                                 }
                             })
                         } else {
-                            // Standard WFD Sink: Start active peer discovery on social channels
-                            wifiP2pManager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
-                                override fun onSuccess() {
-                                    println("[WFD Shell] discoverPeers SUCCESS: WFD Sink actively listening on social channels (1, 6, 11)!")
-                                }
-                                override fun onFailure(reason: Int) {
-                                    println("[WFD Shell] discoverPeers initially returned: code $reason (app discovery may already be active)")
-                                }
-                            })
-
-                            // Heartbeat thread to keep P2P discovery alive every 60s
-                            kotlin.concurrent.thread(isDaemon = true, name = "WfdDiscoveryHeartbeat") {
-                                while (true) {
-                                    try {
-                                        Thread.sleep(60_000L)
-                                        println("[WFD Shell] Heartbeat: refreshing discoverPeers on UID 2000 channel...")
-                                        wifiP2pManager.discoverPeers(channel, null)
-                                    } catch (_: InterruptedException) {
-                                        break
-                                    } catch (e: Exception) {
-                                        println("[WFD Shell] Heartbeat exception: ${e.message}")
-                                    }
-                                }
-                            }
+                            // Standard WFD Sink: setWfdInfo is active, keep channel open permanently.
+                            // The app (com.example.pad2display) handles discoverPeers to avoid system_server WorkSource crash.
+                            println("[WFD Shell] WFD Sink active! Holding Binder channel open permanently.")
                         }
                     }
                     null

@@ -157,25 +157,21 @@ fun DiagnosticScreen(
         }
     }
 
-    // Synchronize discovery state with selected connection mode
-    LaunchedEffect(selectedMode) {
-        if (selectedMode == MirrorConnectionMode.DIRECT_P2P) {
-            p2pController.configureWfdSink(true) { success, msg ->
-                addLog("WFD Sink (Direct P2P): $msg")
-            }
+    // Keep P2P discovery active continuously so device is always discoverable by Windows
+    LaunchedEffect(Unit) {
+        p2pController.configureWfdSink(true) { success, msg ->
+            addLog("WFD Sink: $msg")
+        }
+        p2pController.startDiscovery { success, msg ->
+            addLog("P2P Discovery: $msg")
+        }
+        while (true) {
+            // Android Wi-Fi Direct scans time out after 120s; refresh periodically to keep P2P discovery active
+            delay(40000)
             p2pController.startDiscovery { success, msg ->
-                addLog("P2P Discovery: $msg")
-            }
-            while (true) {
-                delay(15000)
-                if (!p2pData.isDiscoveryActive && selectedMode == MirrorConnectionMode.DIRECT_P2P) {
-                    p2pController.startDiscovery { _, _ -> }
+                if (!success && !msg.contains("BUSY", ignoreCase = true)) {
+                    addLog("P2P Discovery Refresh: $msg")
                 }
-            }
-        } else {
-            // When in Wi-Fi Router mode (MS-MICE), discovery is handled via mDNS / DNS-SD
-            if (p2pData.isDiscoveryActive) {
-                p2pController.stopDiscovery { _, _ -> }
             }
         }
     }
@@ -231,6 +227,17 @@ fun DiagnosticScreen(
         deviceData = DeviceInfoProvider.getDiagnostics(context)
         wifiData = WifiDiagnosticsProvider.getDiagnostics(context)
         p2pController.refreshDiagnostics()
+    }
+
+    // Auto-prompt missing runtime permissions on startup
+    LaunchedEffect(Unit) {
+        val missing = requiredPermissions.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            addLog("Requesting ${missing.size} missing runtime permissions...")
+            permissionLauncher.launch(missing.toTypedArray())
+        }
     }
 
     // Periodic diagnostics refresh

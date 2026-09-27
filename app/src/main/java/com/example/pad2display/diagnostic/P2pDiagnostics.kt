@@ -180,18 +180,26 @@ class P2pDiagnosticsController(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun startDiscovery(onResult: (Boolean, String) -> Unit) {
         val ch = channel ?: return onResult(false, "Channel is null")
-        p2pManager?.discoverPeers(ch, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() {
-                updateState { copy(isDiscoveryActive = true) }
-                onResult(true, "Wi-Fi P2P discovery initiated successfully")
-            }
+        try {
+            p2pManager?.discoverPeers(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    updateState { copy(isDiscoveryActive = true) }
+                    onResult(true, "Wi-Fi P2P discovery initiated successfully")
+                }
 
-            override fun onFailure(reasonCode: Int) {
-                updateState { copy(isDiscoveryActive = false) }
-                val reason = getFailureReason(reasonCode)
-                onResult(false, "Discovery failed: $reason (code $reasonCode)")
-            }
-        }) ?: onResult(false, "WifiP2pManager is unavailable")
+                override fun onFailure(reasonCode: Int) {
+                    updateState { copy(isDiscoveryActive = false) }
+                    val reason = getFailureReason(reasonCode)
+                    onResult(false, "Discovery failed: $reason (code $reasonCode)")
+                }
+            }) ?: onResult(false, "WifiP2pManager is unavailable")
+        } catch (e: SecurityException) {
+            updateState { copy(isDiscoveryActive = false) }
+            onResult(false, "Discovery permission missing: ${e.message}")
+        } catch (e: Exception) {
+            updateState { copy(isDiscoveryActive = false) }
+            onResult(false, "Discovery exception: ${e.message}")
+        }
     }
 
     fun stopDiscovery(onResult: (Boolean, String) -> Unit) {

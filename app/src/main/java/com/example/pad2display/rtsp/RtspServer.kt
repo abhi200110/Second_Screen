@@ -159,10 +159,26 @@ class RtspServer(
         serverJob = scope.launch {
             var ss: ServerSocket? = null
             try {
-                ss = ServerSocket()
-                ss.reuseAddress = true
-                ss.bind(InetSocketAddress("0.0.0.0", port))
-                serverSocket = ss
+                // Retry bind with backoff in case port was recently released (eliminates EADDRINUSE race)
+                var bindSuccess = false
+                var lastBindEx: Exception? = null
+                for (attempt in 1..5) {
+                    try {
+                        val candidate = ServerSocket()
+                        candidate.reuseAddress = true
+                        candidate.bind(InetSocketAddress("0.0.0.0", port))
+                        ss = candidate
+                        serverSocket = ss
+                        bindSuccess = true
+                        break
+                    } catch (e: Exception) {
+                        lastBindEx = e
+                        delay(250)
+                    }
+                }
+                if (!bindSuccess || ss == null) {
+                    throw lastBindEx ?: IllegalStateException("Failed to bind RTSP ServerSocket to port $port")
+                }
 
                 _engineState.value = _engineState.value.copy(
                     isRunning = true,
@@ -179,11 +195,13 @@ class RtspServer(
                     }
                     log("Accepted RTSP connection from ${clientSocket.remoteSocketAddress}")
                     activeSocket = clientSocket
-                    _engineState.value = _engineState.value.copy(
-                        isConnected = true,
-                        remoteAddress = clientSocket.remoteSocketAddress.toString()
-                    )
-                    handleSession(clientSocket, isClient = false)
+                    launch {
+                        try {
+                            handleSession(clientSocket, isClient = false)
+                        } catch (e: Exception) {
+                            log("RTSP Session error: ${e.message}")
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 if (isActive) {
@@ -389,6 +407,10 @@ class RtspServer(
             val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
             activeWriter = writer
             activeRemoteIp = remoteIp
+            _engineState.value = _engineState.value.copy(
+                isConnected = true,
+                remoteAddress = remoteAddr
+            )
 
             // When connecting to Windows Source, the Source normally initiates M1 (OPTIONS) immediately.
             // If Source does not send M1 within 1.5s, proactively send M1 so neither side stalls.

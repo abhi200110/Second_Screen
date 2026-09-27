@@ -413,6 +413,16 @@ sequenceDiagram
   - Removed competing discovery loops and restricted `p2pController.startDiscovery` strictly to `DIRECT_P2P` mode.
   - Eliminated repetitive `Discovery failed: Internal Framework Error (code 0)` during Wi-Fi Router mode.
 
-
-
-
+### Continuous P2P Discovery, Windows Unpairing & RTSP Hardening (Completed)
+- **`system_server` WorkSource Crash Resolution (`WfdShellHelper.kt`)**:
+  - Identified that calling `discoverPeers` from UID 2000 on Android 14/16 (`com.android.server.wifi.p2p.WifiP2pServiceImpl`) triggered a fatal `createMergedRequestorWs` exception because UID 2000 has `packageName=null`.
+  - The exception severed the Binder channel, wiping `mWfdInfo` in `system_server` and killing WFD beaconing.
+  - Resolved by having `WfdShellHelper` solely maintain `setWfdInfo(PrimarySink, Port 7236)` under UID 2000, while the application process (`com.example.pad2display`, UID 10185) manages `discoverPeers()` safely with its valid package context.
+- **Continuous 40-Second P2P Discovery Re-arming (`MainActivity.kt`)**:
+  - Android Wi-Fi Direct scans inherently time out after 120 seconds. Previously, `LaunchedEffect(Unit)` only called `startDiscovery` once and stopped because `isDiscoveryActive` was marked `true`.
+  - Implemented continuous 40-second periodic re-arming loop; gracefully handles `BUSY (code 2)` without UI noise while ensuring the 802.11 P2P radio remains permanently active and discoverable over the air.
+- **RTSP Server `EADDRINUSE` Race Condition Elimination (`rtsp/RtspServer.kt`)**:
+  - Added a 5-attempt retry loop with exponential backoff and `SO_REUSEADDR` around `ServerSocket.bind("0.0.0.0", 7236)` to gracefully handle rapid session restarts or socket teardown without throwing `BindException`.
+- **Stale Windows Miracast Device Clearing (`scratch/unpair.ps1`)**:
+  - Discovered that Windows had cached a stale paired Association Endpoint (`SWD\WIFIDIRECT\66:65:F7:E5:CB:DA#MIRACAST`, `IsPaired=True`) from a previous test run with old WPS credentials.
+  - Cleared stale pairing cleanly via WinRT `DeviceInformationPairing.UnpairAsync()`, allowing Windows to perform a fresh discovery and handshake.
