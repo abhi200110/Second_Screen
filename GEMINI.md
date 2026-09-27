@@ -491,4 +491,18 @@ sequenceDiagram
   - Passed `./gradlew.bat test` (100% pass across all unit test tasks).
   - Passed `./gradlew.bat assembleDebug` and `./gradlew.bat assembleRelease` with 0 errors.
 
+### Production Release v1.3.0: Modern Visily UI Architecture (Completed)
+- **Version**: `1.3.0` (versionCode 4)
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.3.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.3.0)
+- **Artifact**: `SecondScreen-v1.3.0.apk`
+- **Included Features**:
+  - **Modern Visily Design**: Complete redesign of presentation layer with dark theme palette, responsive tablet cards, and 5-tab bottom navigation (`Home`, `Display`, `Audio`, `Input`, `Settings`).
+  - **User Mode vs. Developer Mode**: Clean, simple, non-intrusive UI for normal users; comprehensive technical telemetry console (`ui/DeveloperScreen.kt`) accessible on demand.
+  - **Decoupled Architecture**: Decoupled UI presentation from streaming and protocol lifecycles; `MainActivity.kt` reduced from 1,561 to 130 lines.
+  - **Minimal Session Overlay**: Auto-hiding floating status badge (`● Connected • 2736×1824 • 60 FPS`) and tap-to-reveal action toolbar during fullscreen streaming.
+  - **Android Studio Compose Previews**: Full `@Preview` support for all screens in tablet dimensions (`1000dp × 700dp`) with interactive mode.
+  - **Quality Assurance**: 100% test pass rate across all unit tests; debug and release builds verified.
+
+
 

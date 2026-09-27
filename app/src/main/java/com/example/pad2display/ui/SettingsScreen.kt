@@ -227,7 +227,7 @@ fun SettingsScreen(
 
         VisilyCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                SettingsDetailRow("App Version", "v1.0.0 (Release Candidate)")
+                SettingsDetailRow("App Version", "v1.3.0 (Official Release)")
                 SettingsDetailRow("Protocols", "Wi-Fi Display v1.1.0 • MS-MICE • MS-WFDPE")
                 SettingsDetailRow("Media Engine", "Foreground Service • Zero-Copy TS Demuxer")
                 SettingsDetailRow("Target Platform", "Snapdragon 8 Gen 3 / OxygenOS 16")
