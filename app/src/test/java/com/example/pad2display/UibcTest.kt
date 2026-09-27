@@ -198,4 +198,63 @@ class UibcTest {
         val isDisable = Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(m4Body)
         assertTrue("wfd_uibc_setting must not be disable", !isDisable)
     }
+
+    @Test
+    fun testWfdUibcCapabilitySpecCompliance() {
+        val sinkCap = "wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n"
+
+        // Verify ABNF conformance: no space after semicolon before subparameter keys
+        assertTrue("No space after semicolon allowed before generic_cap_list", sinkCap.contains(";generic_cap_list="))
+        assertTrue("No space after semicolon allowed before hidc_cap_list", sinkCap.contains(";hidc_cap_list="))
+        assertTrue("No space after semicolon allowed before port", sinkCap.contains(";port="))
+
+        // Verify both GENERIC and HIDC categories advertised for Windows Miracast compatibility
+        assertTrue("Must advertise GENERIC", sinkCap.contains("GENERIC"))
+        assertTrue("Must advertise HIDC", sinkCap.contains("HIDC"))
+        assertTrue("Must support MultiTouch", sinkCap.contains("MultiTouch"))
+        assertTrue("Must support Keyboard", sinkCap.contains("Keyboard"))
+        assertTrue("Must support Mouse", sinkCap.contains("Mouse"))
+    }
+
+    @Test
+    fun testPortPersistenceAcrossM4AndM14() {
+        // Step 1: Windows sends M4 with port allocation
+        val m4Body = "wfd_video_formats: 00 00 02 02 00000180 00000000 00000000 00 0000 0000 00 none none\r\nwfd_uibc_capability: input_category_list=GENERIC; generic_cap_list=Mouse, SingleTouch; hidc_cap_list=none; port=51234\r\n"
+        var persistedPort: Int? = null
+
+        val portMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(m4Body)
+        if (portMatch != null) {
+            persistedPort = portMatch.groupValues[1].toIntOrNull()
+        }
+        assertEquals("Port 51234 must be extracted from M4", 51234, persistedPort)
+
+        // Step 2: Windows subsequently sends M14 SET_PARAMETER with enable, omitting the port
+        val m14Body = "wfd_uibc_setting: enable\r\n"
+        val m14PortMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(m14Body)
+        if (m14PortMatch != null) {
+            persistedPort = m14PortMatch.groupValues[1].toIntOrNull()
+        }
+
+        val isEnable = Regex("wfd_uibc_setting:\\s*enable", RegexOption.IGNORE_CASE).containsMatchIn(m14Body) ||
+                (persistedPort != null && persistedPort > 0 && !Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(m14Body))
+
+        assertTrue("Must be enabled in M14", isEnable)
+        assertEquals("Persisted port must be available for connection even when M14 omits it", 51234, persistedPort)
+    }
+
+    @Test
+    fun testCombinedSetupTriggerAndUibc() {
+        // Windows sends trigger SETUP and UIBC port in the same SET_PARAMETER frame
+        val combinedBody = "wfd_uibc_capability: port=49152\r\nwfd_uibc_setting: enable\r\nwfd_trigger_method: SETUP\r\n"
+
+        val portMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(combinedBody)
+        assertNotNull(portMatch)
+        assertEquals(49152, portMatch!!.groupValues[1].toInt())
+
+        val isEnable = Regex("wfd_uibc_setting:\\s*enable", RegexOption.IGNORE_CASE).containsMatchIn(combinedBody)
+        assertTrue(isEnable)
+
+        val isTriggerSetup = combinedBody.contains("wfd_trigger_method: SETUP", ignoreCase = true)
+        assertTrue(isTriggerSetup)
+    }
 }

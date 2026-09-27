@@ -68,6 +68,8 @@ class RtspServer(
     @Volatile
     private var activeRemoteIp: String = "127.0.0.1"
     private var keepAliveJob: Job? = null
+    @Volatile
+    private var negotiatedUibcPort: Int? = null
 
     /**
      * UIBC callbacks triggered when Source enables or disables the User Input Back Channel.
@@ -502,6 +504,7 @@ class RtspServer(
             fallbackM1Job?.cancel()
             keepAliveJob?.cancel()
             keepAliveJob = null
+            negotiatedUibcPort = null
             activeWriter = null
             try {
                 socket.close()
@@ -605,8 +608,30 @@ class RtspServer(
                 }
             }
 
-            // Stage 6 / M4 & M5: Windows sets format or triggers SETUP
+            // Stage 6 / M4 & M5 or M14: Windows sets format, triggers SETUP, or configures UIBC
             "SET_PARAMETER" -> {
+                // Stage 6 / M4 or M14: User Input Back Channel (UIBC) negotiation
+                if (body.contains("wfd_uibc", ignoreCase = true)) {
+                    log(">>> Received UIBC parameter in SET_PARAMETER:\n${body.trim()}")
+                    val portMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(body)
+                    if (portMatch != null) {
+                        negotiatedUibcPort = portMatch.groupValues[1].toIntOrNull()
+                        log(">>> Detected UIBC port in SET_PARAMETER: $negotiatedUibcPort")
+                    }
+                    val isEnable = Regex("wfd_uibc_setting:\\s*enable", RegexOption.IGNORE_CASE).containsMatchIn(body) ||
+                            (negotiatedUibcPort != null && negotiatedUibcPort!! > 0 && !Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body))
+                    val isDisable = Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body)
+
+                    val targetPort = negotiatedUibcPort
+                    if (isEnable && targetPort != null && targetPort > 0) {
+                        log(">>> UIBC Enabled by Source on port $targetPort! Triggering UIBC connection to $remoteIp:$targetPort...")
+                        onUibcNegotiated?.invoke(remoteIp, targetPort)
+                    } else if (isDisable) {
+                        log(">>> UIBC Disabled by Source")
+                        onUibcDisabled?.invoke()
+                    }
+                }
+
                 val isTriggerSetup = body.contains("wfd_trigger_method: SETUP", ignoreCase = true) ||
                         body.contains("wfd_trigger_method: play", ignoreCase = true) ||
                         body.contains("wfd_trigger_method: setup", ignoreCase = true)
@@ -640,23 +665,6 @@ class RtspServer(
                     onUibcDisabled?.invoke()
                     onStreamStopped()
                     return okResponse
-                }
-
-                // Stage 6 / M4 or M14: User Input Back Channel (UIBC) negotiation
-                if (body.contains("wfd_uibc", ignoreCase = true)) {
-                    val portMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(body)
-                    val uibcPort = portMatch?.groupValues?.get(1)?.toIntOrNull()
-                    val isEnable = Regex("wfd_uibc_setting:\\s*enable", RegexOption.IGNORE_CASE).containsMatchIn(body) ||
-                            (uibcPort != null && uibcPort > 0 && !Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body))
-                    val isDisable = Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body)
-
-                    if (isEnable && uibcPort != null && uibcPort > 0) {
-                        log(">>> UIBC Enabled by Source on port $uibcPort! Triggering UIBC connection to $remoteIp:$uibcPort...")
-                        onUibcNegotiated?.invoke(remoteIp, uibcPort)
-                    } else if (isDisable) {
-                        log(">>> UIBC Disabled by Source")
-                        onUibcDisabled?.invoke()
-                    }
                 }
 
                 okResponse
@@ -726,6 +734,14 @@ class RtspServer(
             _engineState.value = _engineState.value.copy(isStreaming = true)
             onStreamStarted(remoteIp, rtpPort)
             startKeepAlive()
+
+            // Post-PLAY: Re-verify and trigger UIBC connection if port was negotiated
+            negotiatedUibcPort?.let { port ->
+                if (port > 0) {
+                    log(">>> Post-PLAY: Ensuring UIBC connection active to $remoteIp:$port...")
+                    onUibcNegotiated?.invoke(remoteIp, port)
+                }
+            }
             return
         }
     }
@@ -786,7 +802,7 @@ class RtspServer(
             // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
             append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
             append("wfd_content_protection: none\r\n")
-            append("wfd_uibc_capability: input_category_list=GENERIC, HIDC; generic_cap_list=Mouse, SingleTouch, MultiTouch; hidc_cap_list=none; port=none\r\n")
+            append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n")
             append("wfd_connector_type: 05\r\n")
             append("wfd_standby_resume_capability: none\r\n")
 

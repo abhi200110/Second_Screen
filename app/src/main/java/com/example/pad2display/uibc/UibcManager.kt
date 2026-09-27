@@ -9,10 +9,14 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
 
@@ -87,27 +91,69 @@ class UibcManager(
     }
 
     /**
-     * Connects to the Source's UIBC TCP port.
+     * Connects to the Source's UIBC TCP port with automatic retry.
      */
     fun connect(remoteIp: String, port: Int) {
+        if (_isUibcConnected.value && activeSocket?.isConnected == true && activeSocket?.isClosed == false) {
+            log("UIBC already connected to $remoteIp:$port")
+            return
+        }
+
         disconnect()
 
         connectionJob = managerScope.launch {
-            log("Attempting UIBC TCP connection to $remoteIp:$port...")
-            try {
-                val socket = Socket().apply {
-                    // Disable Nagle's algorithm for minimum input latency per MS-WFDPE & WFD Spec
-                    tcpNoDelay = true
-                    soTimeout = 15000
-                    connect(InetSocketAddress(remoteIp, port), 5000)
+            log("Starting UIBC connection worker for $remoteIp:$port...")
+            var connectedSocket: Socket? = null
+            var outStream: OutputStream? = null
+
+            // Windows UIBC TCP listener may take 1-3 seconds to become active after M4/M7 negotiation.
+            // Retry for up to 30 attempts (30 seconds) to ensure reliable handshake.
+            for (attempt in 1..30) {
+                if (!isActive) break
+                val s = Socket()
+                try {
+                    s.tcpNoDelay = true
+                    s.reuseAddress = true
+                    s.soTimeout = 15000
+
+                    val localAddr = findLocalAddressForDestination(remoteIp)
+                    if (localAddr != null) {
+                        try {
+                            s.bind(InetSocketAddress(localAddr, 0))
+                            log("UIBC socket bound to local IP ${localAddr.hostAddress} for destination $remoteIp")
+                        } catch (e: Exception) {
+                            log("Notice: UIBC socket local bind: ${e.message}")
+                        }
+                    }
+
+                    s.connect(InetSocketAddress(remoteIp, port), 2000)
+                    connectedSocket = s
+                    activeSocket = s
+                    outStream = s.getOutputStream()
+                    _isUibcConnected.value = true
+                    log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
+                    break
+                } catch (e: Exception) {
+                    try {
+                        s.close()
+                    } catch (_: Exception) {}
+                    if (attempt == 1 || attempt % 5 == 0) {
+                        log("UIBC connect attempt $attempt/30 to $remoteIp:$port: ${e.message}")
+                    }
+                    if (attempt < 30) {
+                        delay(1000)
+                    }
                 }
-                activeSocket = socket
-                _isUibcConnected.value = true
-                log("UIBC TCP channel successfully CONNECTED to $remoteIp:$port (TCP_NODELAY=true)")
+            }
 
-                val outStream: OutputStream = socket.getOutputStream()
+            if (connectedSocket == null || outStream == null || !isActive) {
+                log("UIBC failed to connect to $remoteIp:$port after 30 attempts")
+                _isUibcConnected.value = false
+                return@launch
+            }
 
-                while (isActive && socket.isConnected && !socket.isClosed) {
+            try {
+                while (isActive && connectedSocket.isConnected && !connectedSocket.isClosed) {
                     val packet = eventChannel.receive()
                     try {
                         outStream.write(packet)
@@ -120,11 +166,11 @@ class UibcManager(
                     }
                 }
             } catch (e: Exception) {
-                log("UIBC connection to $remoteIp:$port failed: ${e.message}")
+                log("UIBC channel error: ${e.message}")
             } finally {
                 _isUibcConnected.value = false
                 try {
-                    activeSocket?.close()
+                    connectedSocket.close()
                 } catch (_: Exception) {}
                 activeSocket = null
                 log("UIBC TCP channel closed")
@@ -164,6 +210,46 @@ class UibcManager(
         } catch (_: Exception) {}
         activeSocket = null
         _isUibcConnected.value = false
+    }
+
+    /**
+     * Finds local network interface IP sharing the subnet with destIp (essential for Wi-Fi Direct p2p0 routing).
+     */
+    private fun findLocalAddressForDestination(destIp: String): InetAddress? {
+        try {
+            val destParts = destIp.split(".").mapNotNull { it.toIntOrNull() }
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: return null
+
+            // 1. Check for exact /24 subnet match (e.g. 192.168.137.x or 192.168.0.x)
+            for (intf in interfaces) {
+                if (!intf.isUp || intf.isLoopback) continue
+                for (addr in intf.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val localParts = addr.hostAddress?.split(".")?.mapNotNull { it.toIntOrNull() } ?: emptyList()
+                        if (localParts.size >= 3 && destParts.size >= 3 &&
+                            localParts[0] == destParts[0] &&
+                            localParts[1] == destParts[1] &&
+                            localParts[2] == destParts[2]
+                        ) {
+                            return addr
+                        }
+                    }
+                }
+            }
+
+            // 2. Check for any interface whose name contains "p2p"
+            for (intf in interfaces) {
+                if (!intf.isUp || intf.isLoopback) continue
+                if (intf.name.contains("p2p", ignoreCase = true)) {
+                    for (addr in intf.inetAddresses) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            return addr
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return null
     }
 
     private fun log(message: String) {

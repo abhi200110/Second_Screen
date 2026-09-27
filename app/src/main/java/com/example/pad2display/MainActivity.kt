@@ -249,6 +249,7 @@ fun DiagnosticScreen(
     }
 
     val uibcManager = service?.uibcManager
+    val isUibcNegotiated by (uibcManager?.isUibcNegotiated?.collectAsState() ?: remember { mutableStateOf(false) })
     val isUibcConnected by (uibcManager?.isUibcConnected?.collectAsState() ?: remember { mutableStateOf(false) })
     val isTouchEnabled by (uibcManager?.isTouchEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
     val uibcLastEvent by (uibcManager?.lastEventInfo?.collectAsState() ?: remember { mutableStateOf("Idle") })
@@ -261,6 +262,7 @@ fun DiagnosticScreen(
             rtspState = rtspState,
             selectedResolution = selectedResolution,
             uibcManager = uibcManager,
+            isUibcNegotiated = isUibcNegotiated,
             isUibcConnected = isUibcConnected,
             isTouchEnabled = isTouchEnabled,
             uibcLastEvent = uibcLastEvent,
@@ -588,6 +590,7 @@ fun FullscreenPlayerScreen(
     rtspState: RtspEngineState,
     selectedResolution: ResolutionPreference,
     uibcManager: UibcManager?,
+    isUibcNegotiated: Boolean,
     isUibcConnected: Boolean,
     isTouchEnabled: Boolean,
     uibcLastEvent: String,
@@ -795,6 +798,7 @@ fun FullscreenPlayerScreen(
                                 color = when {
                                     isUibcConnected && isTouchEnabled -> Color(0xFF00391C)
                                     isUibcConnected && !isTouchEnabled -> Color(0xFF3E2723)
+                                    isUibcNegotiated -> Color(0xFF0D47A1)
                                     else -> Color(0xFF263238)
                                 },
                                 shape = RoundedCornerShape(4.dp),
@@ -803,6 +807,7 @@ fun FullscreenPlayerScreen(
                                     when {
                                         isUibcConnected && isTouchEnabled -> Color(0xFF00E676)
                                         isUibcConnected && !isTouchEnabled -> Color(0xFFFFB74D)
+                                        isUibcNegotiated -> Color(0xFF40C4FF)
                                         else -> Color.Gray
                                     }
                                 )
@@ -819,6 +824,7 @@ fun FullscreenPlayerScreen(
                                                 when {
                                                     isUibcConnected && isTouchEnabled -> Color(0xFF00E676)
                                                     isUibcConnected && !isTouchEnabled -> Color(0xFFFFB74D)
+                                                    isUibcNegotiated -> Color(0xFF40C4FF)
                                                     else -> Color.Gray
                                                 }
                                             )
@@ -828,11 +834,13 @@ fun FullscreenPlayerScreen(
                                         when {
                                             isUibcConnected && isTouchEnabled -> "Touch/Pen Active"
                                             isUibcConnected && !isTouchEnabled -> "Touch Paused"
-                                            else -> "UIBC Ready"
+                                            isUibcNegotiated -> "UIBC Connecting..."
+                                            else -> "UIBC Inactive (Win+K: Allow Input)"
                                         },
                                         color = when {
                                             isUibcConnected && isTouchEnabled -> Color(0xFF00E676)
                                             isUibcConnected && !isTouchEnabled -> Color(0xFFFFB74D)
+                                            isUibcNegotiated -> Color(0xFF40C4FF)
                                             else -> Color.LightGray
                                         },
                                         fontSize = 10.sp,
@@ -842,8 +850,15 @@ fun FullscreenPlayerScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
+                        val uibcStatusText = if (isUibcConnected) {
+                            "UIBC: $uibcPacketsSent evts ($uibcLastEvent)"
+                        } else if (isUibcNegotiated) {
+                            "UIBC: Connecting to Windows input port..."
+                        } else {
+                            "UIBC: Off (In Win+K flyout, check 'Allow mouse, keyboard, touch')"
+                        }
                         Text(
-                            "${rtpStats.bitrateMbps} Mbps • ${rtpStats.packetsReceived} pkts • Target: ${selectedResolution.title} • UIBC: $uibcPacketsSent evts ($uibcLastEvent)",
+                            "${rtpStats.bitrateMbps} Mbps • ${rtpStats.packetsReceived} pkts • Target: ${selectedResolution.title} • $uibcStatusText",
                             color = Color.White.copy(alpha = 0.8f),
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
