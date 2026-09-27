@@ -431,3 +431,31 @@ sequenceDiagram
   - This caused `disconnectSession()` to continuously tear down the RTSP server and attempt to re-bind port 7236 while the socket was still in kernel teardown, causing the red `RTSP Server error: bind failed: EADDRINUSE` message.
   - Resolved by tracking `wasGroupFormed` in `P2pDiagnosticsController` and only firing `onP2pDisconnected()` on actual group teardown transitions, and guarding `disconnectSession()` against redundant restarts when already in discovery standby.
 
+### UIBC Touch Support & Connection Reliability Fix (Completed)
+- **Wi-Fi Display Spec v1.1.0 & ABNF Compliance (`rtsp/RtspServer.kt`)**:
+  - Grounded in official WFD Specification Section 4.11 and Microsoft `[MS-WFDPE]`:
+    - Updated `wfd_uibc_capability` to eliminate illegal whitespace after semicolons and advertise required HIDC support:
+      `wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n`
+    - Advertising HIDC support is required by Windows Miracast to enable the "Allow mouse, keyboard, touch, and pen input from this device" checkbox in the `Win + K` Cast flyout.
+- **RTSP Negotiation & Port Persistence Across M4 / M14 (`rtsp/RtspServer.kt`)**:
+  - Re-ordered `SET_PARAMETER` parsing to evaluate UIBC settings prior to responding to `wfd_trigger_method: SETUP`, preventing UIBC negotiation from being silently skipped during combined M5 trigger messages.
+  - Persisted `negotiatedUibcPort` across separate M4 and M14 messages to accommodate Windows variations where the port is communicated in M4 and activated in M14 without repeating the port.
+  - Re-verified and triggered UIBC connection immediately post-PLAY upon receiving 200 OK for M7 PLAY.
+- **UIBC Asynchronous Connection Worker & Retry Loop (`uibc/UibcManager.kt`)**:
+  - Resolved immediate failure race condition: Windows frequently takes 1–3 seconds after M4 to open its incoming UIBC TCP server. Previously, `connect()` failed immediately upon receiving `Connection refused` without retrying.
+  - Implemented a 30-attempt background retry loop (1-second intervals) ensuring the UIBC channel automatically locks onto the Windows input port as soon as the media stream starts.
+  - Added connection state guard (`_isUibcConnected.value && activeSocket?.isConnected == true`) to prevent tearing down active sessions.
+- **Android 16 Kernel Socket Routing over P2P Interface (`uibc/UibcManager.kt`)**:
+  - Resolved issue where unbound sockets to Windows (`192.168.137.1`) were routed by the Linux kernel out of `wlan0` to the default gateway.
+  - Dynamically detects the local network interface IP matching the destination subnet or P2P interface (`p2p0`) and binds the socket locally prior to calling `connect()`.
+- **UI Overlay Feedback & Status Distinctions (`MainActivity.kt`)**:
+  - Enhanced overlay badge and telemetry to distinguish:
+    - `Touch/Pen Active` (Green: connected and streaming events)
+    - `Touch Paused` (Orange: user toggled off)
+    - `UIBC Connecting...` (Blue: port negotiated, connection worker actively retrying)
+    - `UIBC Inactive (Win+K: Allow Input)` (Grey: hints user to ensure the input checkbox is checked in Windows Cast flyout).
+- **Automated Test Suite Expansion & Release Validation**:
+  - Added unit tests in `UibcTest.kt` verifying ABNF capability syntax, port persistence across M4/M14, and combined M5 trigger/UIBC handling.
+  - Passed `./gradlew.bat test` (100% pass across all variants), `./gradlew.bat assembleDebug`, and `./gradlew.bat assembleRelease`.
+  - Installed and verified live on physical OnePlus Pad 2 (`4a0a11c1`).
+
