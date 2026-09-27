@@ -441,6 +441,9 @@ class SecondScreenService : Service() {
      * Disconnect active streaming session and return to discovery standby
      */
     fun disconnectSession() {
+        if (_connectionState.value == ConnectionState.DISCONNECTED || _connectionState.value == ConnectionState.DISCOVERING) {
+            return
+        }
         addLog("Disconnecting streaming session...")
         try {
             uibcManager.disconnect()
@@ -471,8 +474,10 @@ class SecondScreenService : Service() {
     }
 
     fun onP2pDisconnected() {
-        addLog("[Wi-Fi Direct] Group removed. Resetting RTSP Server...")
-        disconnectSession()
+        if (_connectionState.value != ConnectionState.DISCONNECTED && _connectionState.value != ConnectionState.DISCOVERING) {
+            addLog("[Wi-Fi Direct] Group removed. Resetting RTSP Server...")
+            disconnectSession()
+        }
     }
 
     fun addLog(msg: String) {
