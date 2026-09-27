@@ -470,3 +470,25 @@ sequenceDiagram
   - Prevents the large overlay card from permanently obstructing apps, browser tabs, or window titlebars in the upper half of the Windows desktop.
   - Full controls can be recalled instantly via the top-right floating mini-button or a 3-finger tap gesture.
 
+### Milestone 11: Modern Visily UI Architecture & User/Developer Mode Decoupling (Completed)
+- **UI Architecture & Presentation Decoupling**:
+  - Completely redesigned the application presentation layer adhering to the 8 design mockups in `docs/visily-multiscreens.pdf`.
+  - Refactored `MainActivity.kt` from a monolithic 1,561-line file down to ~130 lines, delegating presentation to `MainAppScaffold` and state lifecycle to the active Foreground Service (`SecondScreenService`).
+- **5-Tab Bottom Navigation (`ui/NavTab.kt` & `ui/MainAppScaffold.kt`)**:
+  - Implemented 5 primary tabs: `Home`, `Display`, `Audio`, `Input`, `Settings`.
+  - Styled with the Visily dark theme palette (`#0F121A` background, `#161C27` surface, `#1D2433` cards, `#2563EB` electric blue, `#10B981` emerald green).
+- **User Mode vs. Developer Mode Separation**:
+  - **User Mode**: Minimal, clean, non-intrusive UI for standard users. Focuses on 1-tap connection, display scaling, audio routing, and input toggles.
+  - **Developer Diagnostics (`ui/DeveloperScreen.kt`)**: Accessible via the top bar analytics icon or Settings. Exposes deep real-time protocol telemetry (RTSP states, session IDs, CSeq, MPEG-TS/UDP metrics, Snapdragon hardware decoder status, MS-MICE discovery, and scrolling live event stream).
+- **Minimal Session Overlay in Fullscreen (`ui/FullscreenPlayerScreen.kt`)**:
+  - During streaming, video occupies the full display via `SurfaceView` with `DisplayScaleMode` (Fit, Fill/Crop, Stretch).
+  - An unobtrusive floating status pill (`● Connected • 2736×1824 • 60 FPS`) auto-hides after 3.5 seconds to leave the mirrored Windows desktop 100% unobstructed.
+  - Tapping reveals a sleek translucent action bar: `[ Back ] [ Fit / Fill / Stretch ] [ Touchback (On/Off) ] [ Resolution Dropdown ] [ Refresh Keyframe ] [ Disconnect ]`.
+- **Android Studio Compose Previews**:
+  - Added dedicated `@Preview` definitions with tablet screen dimensions (`1000dp x 700dp`) across all screens (`HomeScreen`, `SessionScreen`, `DisplayScreen`, `AudioScreen`, `InputScreen`, `SettingsScreen`, `DeveloperScreen`).
+  - Enables live UI design, split preview, and interactive mode directly inside Android Studio without requiring a physical device or emulator.
+- **Automated Verification & Release Quality**:
+  - Passed `./gradlew.bat test` (100% pass across all unit test tasks).
+  - Passed `./gradlew.bat assembleDebug` and `./gradlew.bat assembleRelease` with 0 errors.
+
+
