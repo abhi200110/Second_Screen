@@ -606,6 +606,14 @@ fun FullscreenPlayerScreen(
     var scaleMode by remember { mutableStateOf(DisplayScaleMode.FIT) }
     var showResMenu by remember { mutableStateOf(false) }
 
+    // Auto-hide controls overlay after 4 seconds so the full desktop is unobstructed
+    LaunchedEffect(showControls) {
+        if (showControls) {
+            kotlinx.coroutines.delay(4000)
+            showControls = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -713,6 +721,14 @@ fun FullscreenPlayerScreen(
                             }
 
                             if (type != null) {
+                                // For tap precision on Windows:
+                                // Position the cursor at the target coordinates immediately before pressing down.
+                                // Windows User-Mode Driver Framework (WUDF) relies on MOUSE_MOVE to update the
+                                // cursor location and hover target. Without this, a stationary tap clicks at
+                                // the cursor's previous/default position!
+                                if (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN) {
+                                    uibcManager?.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
+                                }
                                 uibcManager?.sendTouchEvent(type, pointers)
                             }
 
