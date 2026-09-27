@@ -81,6 +81,7 @@ class P2pDiagnosticsController(private val context: Context) {
     var onP2pConnected: ((isGroupOwner: Boolean, groupOwnerAddress: String) -> Unit)? = null
     var onP2pDisconnected: (() -> Unit)? = null
 
+    private var wasGroupFormed = false
     private var isReceiverRegistered = false
 
     private val receiver = object : BroadcastReceiver() {
@@ -255,8 +256,10 @@ class P2pDiagnosticsController(private val context: Context) {
                 }
                 updateState { copy(connectionInfoSummary = summary) }
                 if (info.groupFormed && goAddress != null) {
+                    wasGroupFormed = true
                     onP2pConnected?.invoke(info.isGroupOwner, goAddress)
-                } else if (!info.groupFormed) {
+                } else if (!info.groupFormed && wasGroupFormed) {
+                    wasGroupFormed = false
                     onP2pDisconnected?.invoke()
                 }
             }

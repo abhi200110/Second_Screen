@@ -426,3 +426,8 @@ sequenceDiagram
 - **Stale Windows Miracast Device Clearing (`scratch/unpair.ps1`)**:
   - Discovered that Windows had cached a stale paired Association Endpoint (`SWD\WIFIDIRECT\66:65:F7:E5:CB:DA#MIRACAST`, `IsPaired=True`) from a previous test run with old WPS credentials.
   - Cleared stale pairing cleanly via WinRT `DeviceInformationPairing.UnpairAsync()`, allowing Windows to perform a fresh discovery and handshake.
+- **P2P Disconnect False-Alarm Loop Elimination (`P2pDiagnostics.kt` & `SecondScreenService.kt`)**:
+  - Identified that whenever `requestConnectionInfo()` ran while no P2P group was active (such as on activity resume or network events), it was unconditionally triggering `onP2pDisconnected()`.
+  - This caused `disconnectSession()` to continuously tear down the RTSP server and attempt to re-bind port 7236 while the socket was still in kernel teardown, causing the red `RTSP Server error: bind failed: EADDRINUSE` message.
+  - Resolved by tracking `wasGroupFormed` in `P2pDiagnosticsController` and only firing `onP2pDisconnected()` on actual group teardown transitions, and guarding `disconnectSession()` against redundant restarts when already in discovery standby.
+
