@@ -22,6 +22,14 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "UibcManager"
 
+data class UibcState(
+    val isNegotiated: Boolean = false,
+    val isConnected: Boolean = false,
+    val isTouchEnabled: Boolean = true,
+    val packetsSent: Long = 0L,
+    val lastEvent: String = "Idle"
+)
+
 /**
  * Manages the User Input Back Channel (UIBC) TCP transport session.
  *
@@ -62,6 +70,19 @@ class UibcManager(
     private val _lastEventInfo = MutableStateFlow("Idle")
     val lastEventInfo: StateFlow<String> = _lastEventInfo.asStateFlow()
 
+    private val _state = MutableStateFlow(UibcState())
+    val state: StateFlow<UibcState> = _state.asStateFlow()
+
+    private fun updateState() {
+        _state.value = UibcState(
+            isNegotiated = _isUibcNegotiated.value,
+            isConnected = _isUibcConnected.value,
+            isTouchEnabled = _isTouchEnabled.value,
+            packetsSent = _packetsSent.value,
+            lastEvent = _lastEventInfo.value
+        )
+    }
+
     private val packetCounter = AtomicLong(0)
 
     /**
@@ -69,6 +90,7 @@ class UibcManager(
      */
     fun setTouchEnabled(enabled: Boolean) {
         _isTouchEnabled.value = enabled
+        updateState()
         log("Touch input ${if (enabled) "ENABLED" else "DISABLED"} by user")
     }
 
@@ -78,6 +100,7 @@ class UibcManager(
     fun onNegotiated(remoteIp: String, port: Int) {
         log("UIBC negotiated by Source: $remoteIp:$port")
         _isUibcNegotiated.value = true
+        updateState()
         connect(remoteIp, port)
     }
 
@@ -87,6 +110,7 @@ class UibcManager(
     fun onDisabled() {
         log("UIBC disabled or session ended")
         _isUibcNegotiated.value = false
+        updateState()
         disconnect()
     }
 
@@ -131,6 +155,7 @@ class UibcManager(
                     activeSocket = s
                     outStream = s.getOutputStream()
                     _isUibcConnected.value = true
+                    updateState()
                     log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
                     break
                 } catch (e: Exception) {
@@ -149,6 +174,7 @@ class UibcManager(
             if (connectedSocket == null || outStream == null || !isActive) {
                 log("UIBC failed to connect to $remoteIp:$port after 30 attempts")
                 _isUibcConnected.value = false
+                updateState()
                 return@launch
             }
 
@@ -160,6 +186,7 @@ class UibcManager(
                         outStream.flush()
                         val count = packetCounter.incrementAndGet()
                         _packetsSent.value = count
+                        updateState()
                     } catch (e: Exception) {
                         log("Error transmitting UIBC packet: ${e.message}")
                         break
@@ -169,6 +196,7 @@ class UibcManager(
                 log("UIBC channel error: ${e.message}")
             } finally {
                 _isUibcConnected.value = false
+                updateState()
                 try {
                     connectedSocket.close()
                 } catch (_: Exception) {}
@@ -193,6 +221,7 @@ class UibcManager(
                 val primary = pointers.firstOrNull()
                 val toolType = if (primary?.isStylus == true) "Stylus" else "Touch"
                 _lastEventInfo.value = "${type.name.substringAfterLast("_")} $toolType P=${pointers.size} (${primary?.x}, ${primary?.y})"
+                updateState()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to build UIBC packet: ${e.message}", e)
@@ -210,6 +239,7 @@ class UibcManager(
         } catch (_: Exception) {}
         activeSocket = null
         _isUibcConnected.value = false
+        updateState()
     }
 
     /**

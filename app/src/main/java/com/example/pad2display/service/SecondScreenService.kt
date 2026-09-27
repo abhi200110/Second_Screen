@@ -102,6 +102,9 @@ class SecondScreenService : Service() {
     private val _eventLogs = MutableStateFlow<List<String>>(emptyList())
     val eventLogs: StateFlow<List<String>> = _eventLogs.asStateFlow()
 
+    private val _renderFps = MutableStateFlow(60)
+    val renderFps: StateFlow<Int> = _renderFps.asStateFlow()
+
     // Pass-through flows for UI consumption
     val rtspState: StateFlow<RtspEngineState>
         get() = rtspServer.serverState
@@ -358,6 +361,11 @@ class SecondScreenService : Service() {
                         decoderStallSeconds = 0
                     }
 
+                    val fps = ((currentRendered - lastFramesRendered) / 2).toInt().coerceAtLeast(0)
+                    if (fps > 0) {
+                        _renderFps.value = fps
+                    }
+
                     lastPacketsReceived = currentPackets
                     lastFramesRendered = currentRendered
                     updateNotification()
@@ -485,6 +493,10 @@ class SecondScreenService : Service() {
         val entry = "[$time] $msg"
         _eventLogs.value = listOf(entry) + _eventLogs.value.take(49)
         Log.w(TAG, msg)
+    }
+
+    fun clearLogs() {
+        _eventLogs.value = emptyList()
     }
 
     // ------------------------------------------------------------------------
