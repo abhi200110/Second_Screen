@@ -504,5 +504,33 @@ sequenceDiagram
   - **Android Studio Compose Previews**: Full `@Preview` support for all screens in tablet dimensions (`1000dp × 700dp`) with interactive mode.
   - **Quality Assurance**: 100% test pass rate across all unit tests; debug and release builds verified.
 
+### Milestone 10.5: UIBC Touch Click Precision & Smart App Launching (Completed)
+- **Root-Cause Analysis of Windows App Launch Failure**:
+  - **Desktop Double-Click Semantics**: On Windows desktops and Explorer file lists, a single click only selects or focuses the target icon; opening or launching requires a double-click (`WM_LBUTTONDBLCLK`).
+  - **Touchscreen Finger Drift vs. Windows `SM_CXDOUBLECLK`**: On high-resolution touchscreens (OnePlus Pad 2's 3000x2120 panel), successive human finger taps naturally jitter/drift by 10–30 pixels. The Windows User-Mode Driver Framework (WUDF) enforces a strict 4-pixel spatial bounding box (`SM_CXDOUBLECLK`). When two rapid taps fall outside this 4px box, Windows registers them as separate single clicks, failing to trigger app launch.
+  - **Debounce Hold Duration**: Instantaneous (0ms) down-to-up transitions were filtered by Windows driver debouncing.
+- **WFD UIBC Protocol Alignment (`uibc/UibcProtocol.kt`)**:
+  - Aligned Common Packet Header octets strictly with WFD Specification Table 12:
+    - Octet 0: Version (3 bits = 0), Timestamp flag `T` (1 bit), Reserved (4 bits = 0).
+    - Octet 1: Reserved (4 bits = 0), Input Category (4 bits = 0 Generic).
+  - Implemented `buildGenericKeyEvent(isDown, keyCode1, keyCode2)` (12 bytes, 16-bit aligned) to dispatch generic keyboard events (e.g., Windows context menu key `VK_APPS = 0x5D`).
+- **High-Precision Click Engine & Synthesizer (`uibc/UibcManager.kt`)**:
+  - `sendClick(x, y, isDouble)`:
+    - Sends `MOUSE_MOVE` to lock cursor position and hover focus.
+    - Emits `LEFT_MOUSE_DOWN` with 40ms press hold to satisfy Windows message queue debouncing.
+    - For double clicks: holds 50ms inter-click interval and fires second click at the **EXACT SAME coordinate (0.0px drift)**, guaranteeing 100% compliance with Windows `SM_CXDOUBLECLK` (4px tolerance).
+  - `sendRightClick(x, y)`: Positions cursor and emits Windows Context Menu (`VK_APPS = 0x5D`).
+  - Added reactive controls: `isSmartDoubleClickEnabled` (default true), `isDoubleTapStabilizerEnabled` (default true), and `isLongPressRightClickEnabled` (default true).
+- **Multi-Gesture Touch & UI Integration (`ui/FullscreenPlayerScreen.kt` & `ui/InputScreen.kt`)**:
+  - **Smart Double-Click (Tap to Open)**: Single stationary tap on screen synthesizes high-precision double-click, launching Windows apps immediately on the first tap.
+  - **Double-Tap Coordinate Stabilization**: Successive taps within 450ms and 65px snap to the initial tap coordinate, eliminating finger jitter.
+  - **Drag & Select**: Motion exceeding 18px threshold transitions to mouse drag (`LEFT_MOUSE_DOWN` + continuous `MOUSE_MOVE`).
+  - **Long-Press Context Menu**: 550ms stationary hold triggers haptic feedback and sends Windows right-click.
+  - **Floating Player Overlay Toggle**: 1-tap `[Tap: Open Apps ⚡]` / `[Tap: 1x Click 🖱️]` toggle button.
+  - **Fill-Crop Scaling Fix**: Applied `wrapContentWidth(unbounded = true)` preventing Compose `maxWidth` clamping.
+- **Automated Unit Testing & Build Quality**:
+  - Added unit tests in `UibcTest.kt` verifying generic key packet framing, coordinate stabilization math, and default precision settings.
+  - Verified `./gradlew.bat test`, `./gradlew.bat assembleDebug`, and `./gradlew.bat assembleRelease` pass with 0 errors.
+
 
 
