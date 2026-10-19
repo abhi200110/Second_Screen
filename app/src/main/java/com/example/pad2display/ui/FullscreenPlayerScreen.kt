@@ -64,6 +64,14 @@ import com.example.pad2display.uibc.TouchPointer
 import com.example.pad2display.uibc.UibcCoordinateTransformer
 import com.example.pad2display.uibc.UibcManager
 import com.example.pad2display.ui.components.StatusBadge
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.pad2display.uibc.UibcState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 @Composable
@@ -87,6 +95,9 @@ fun FullscreenPlayerScreen(
 ) {
     var showControls by remember { mutableStateOf(false) }
     var showResMenu by remember { mutableStateOf(false) }
+
+    val coroutineScope = rememberCoroutineScope()
+    val uibcState by (uibcManager?.state ?: remember { MutableStateFlow(UibcState()) }).collectAsState()
 
     // Auto-hide controls overlay after 3.5 seconds of inactivity
     LaunchedEffect(showControls) {
@@ -119,9 +130,9 @@ fun FullscreenPlayerScreen(
                 }
                 DisplayScaleMode.FILL_CROP -> {
                     if (videoAspect > screenAspect) {
-                        Modifier.fillMaxHeight().aspectRatio(videoAspect)
+                        Modifier.wrapContentWidth(unbounded = true).fillMaxHeight().aspectRatio(videoAspect)
                     } else {
-                        Modifier.fillMaxWidth().aspectRatio(videoAspect)
+                        Modifier.wrapContentWidth(unbounded = true).fillMaxWidth().aspectRatio(videoAspect)
                     }
                 }
                 DisplayScaleMode.STRETCH -> {
@@ -149,6 +160,16 @@ fun FullscreenPlayerScreen(
                             }
                         })
 
+                        // UIBC Gesture & Precision Click State
+                        var downTime = 0L
+                        var downX = 0f
+                        var downY = 0f
+                        var isDragging = false
+                        var lastTapTime = 0L
+                        var lastTapNx = 0
+                        var lastTapNy = 0
+                        var longPressJob: kotlinx.coroutines.Job? = null
+
                         // UIBC Touch & Stylus event listener
                         setOnTouchListener { view, event ->
                             // 3-finger tap toggles controls overlay
@@ -160,7 +181,7 @@ fun FullscreenPlayerScreen(
                                 return@setOnTouchListener true
                             }
 
-                            if (!isTouchEnabled || uibcManager == null || !uibcManager.state.value.isConnected) {
+                            if (!isTouchEnabled || uibcManager == null || !uibcState.isConnected) {
                                 if (event.action == MotionEvent.ACTION_UP) {
                                     showControls = !showControls
                                 }
@@ -193,21 +214,96 @@ fun FullscreenPlayerScreen(
                                 )
                             }
 
-                            val type = when (event.actionMasked) {
-                                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-                                    GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN
-                                MotionEvent.ACTION_MOVE ->
-                                    GenericInputType.MOUSE_MOVE_TOUCH_MOVE
-                                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL ->
-                                    GenericInputType.LEFT_MOUSE_UP_TOUCH_UP
-                                else -> null
-                            }
+                            val primary = pointers.firstOrNull() ?: return@setOnTouchListener true
+                            val currentNx = primary.x
+                            val currentNy = primary.y
 
-                            if (type != null) {
-                                if (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN) {
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN -> {
+                                    downTime = System.currentTimeMillis()
+                                    downX = event.x
+                                    downY = event.y
+                                    isDragging = false
+
+                                    // Long-press timer (550ms) for Windows Context Menu / Right-Click
+                                    longPressJob?.cancel()
+                                    if (uibcState.isLongPressRightClickEnabled && !primary.isStylus) {
+                                        longPressJob = coroutineScope.launch {
+                                            kotlinx.coroutines.delay(550)
+                                            if (!isDragging) {
+                                                try {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                } catch (_: Exception) {}
+                                                uibcManager.sendRightClick(currentNx, currentNy, primary.pointerId)
+                                                isDragging = true // Mark as handled to suppress click on ACTION_UP
+                                            }
+                                        }
+                                    }
+
+                                    // Position mouse cursor immediately at touch location
                                     uibcManager.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
                                 }
-                                uibcManager.sendTouchEvent(type, pointers)
+
+                                MotionEvent.ACTION_MOVE -> {
+                                    val dist = kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
+                                    if (dist > 18.0) { // Drag slop
+                                        longPressJob?.cancel()
+                                        if (!isDragging) {
+                                            isDragging = true
+                                            // Press down to initiate Windows dragging / selection
+                                            uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, pointers)
+                                        }
+                                        uibcManager.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
+                                    }
+                                }
+
+                                MotionEvent.ACTION_UP -> {
+                                    longPressJob?.cancel()
+                                    if (isDragging) {
+                                        // End dragging
+                                        uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
+                                        isDragging = false
+                                    } else {
+                                        // Stationary tap!
+                                        val tapDuration = System.currentTimeMillis() - downTime
+                                        if (tapDuration < 450) {
+                                            val now = System.currentTimeMillis()
+                                            val timeSinceLastTap = now - lastTapTime
+                                            val distFromLastTap = kotlin.math.hypot(
+                                                (currentNx - lastTapNx).toDouble(),
+                                                (currentNy - lastTapNy).toDouble()
+                                            )
+
+                                            val isDoubleTap = timeSinceLastTap < 450 && distFromLastTap < 65.0
+
+                                            if (isDoubleTap && uibcState.isDoubleTapStabilizerEnabled) {
+                                                // Double-Tap: Snap coordinate to the previous tap (0px drift!) to beat Windows SM_CXDOUBLECLK
+                                                uibcManager.sendClick(lastTapNx, lastTapNy, isDouble = true, pointerId = primary.pointerId)
+                                                lastTapTime = 0L
+                                            } else if (uibcState.isSmartDoubleClickEnabled) {
+                                                // Smart Double-Click: Single tap synthesizes double click to open desktop apps directly!
+                                                uibcManager.sendClick(currentNx, currentNy, isDouble = true, pointerId = primary.pointerId)
+                                                lastTapTime = now
+                                                lastTapNx = currentNx
+                                                lastTapNy = currentNy
+                                            } else {
+                                                // Standard single click
+                                                uibcManager.sendClick(currentNx, currentNy, isDouble = false, pointerId = primary.pointerId)
+                                                lastTapTime = now
+                                                lastTapNx = currentNx
+                                                lastTapNy = currentNy
+                                            }
+                                        }
+                                    }
+                                }
+
+                                MotionEvent.ACTION_CANCEL -> {
+                                    longPressJob?.cancel()
+                                    if (isDragging) {
+                                        uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
+                                        isDragging = false
+                                    }
+                                }
                             }
 
                             true
@@ -240,8 +336,9 @@ fun FullscreenPlayerScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     val resText = videoFormat?.let { "${it.width}×${it.height}" } ?: selectedResolution.title
+                    val tapModeLabel = if (uibcState.isSmartDoubleClickEnabled) "⚡ Open Apps" else "🖱️ 1x Click"
                     Text(
-                        text = "Connected • $resText • $streamFps FPS",
+                        text = "Connected • $resText • $streamFps FPS • UIBC: $tapModeLabel",
                         color = Color.White.copy(alpha = 0.9f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -346,6 +443,38 @@ fun FullscreenPlayerScreen(
                             Text(
                                 text = if (isTouchEnabled) "Touch On" else "Touch Off",
                                 color = if (isTouchEnabled) Color.White else VisilyTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    // Smart Double-Click (Tap to Open Apps) Quick Toggle
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (uibcState.isSmartDoubleClickEnabled) VisilyPrimary.copy(alpha = 0.25f) else VisilyCardBg,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (uibcState.isSmartDoubleClickEnabled) VisilyPrimaryLight.copy(alpha = 0.6f) else VisilyCardBorder
+                        ),
+                        modifier = Modifier.clickable {
+                            uibcManager?.setSmartDoubleClick(!uibcState.isSmartDoubleClickEnabled)
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = if (uibcState.isSmartDoubleClickEnabled) VisilyPrimaryLight else VisilyTextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (uibcState.isSmartDoubleClickEnabled) "Tap: Open Apps ⚡" else "Tap: 1x Click 🖱️",
+                                color = if (uibcState.isSmartDoubleClickEnabled) Color.White else VisilyTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

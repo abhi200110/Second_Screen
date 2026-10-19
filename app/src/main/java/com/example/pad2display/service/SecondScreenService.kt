@@ -116,6 +116,8 @@ class SecondScreenService : Service() {
         get() = miceDiscovery.discoveryState
     val miceServerState: StateFlow<MiceServerState>
         get() = miceServer.serverState
+    val uibcState: StateFlow<com.example.pad2display.uibc.UibcState>
+        get() = uibcManager.state
 
     private var lastRenderSurface: Surface? = null
     private var lastPacketsReceived = 0L
@@ -497,6 +499,22 @@ class SecondScreenService : Service() {
 
     fun clearLogs() {
         _eventLogs.value = emptyList()
+    }
+
+    fun setTouchEnabled(enabled: Boolean) {
+        uibcManager.setTouchEnabled(enabled)
+    }
+
+    fun setSmartDoubleClick(enabled: Boolean) {
+        uibcManager.setSmartDoubleClick(enabled)
+    }
+
+    fun setDoubleTapStabilizer(enabled: Boolean) {
+        uibcManager.setDoubleTapStabilizer(enabled)
+    }
+
+    fun setLongPressRightClick(enabled: Boolean) {
+        uibcManager.setLongPressRightClick(enabled)
     }
 
     // ------------------------------------------------------------------------

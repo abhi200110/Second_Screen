@@ -113,13 +113,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | InputCategory (4 bits = 0)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.GENERIC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 0 Generic)
+            val octet1 = (UibcInputCategory.GENERIC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Length (16 bits)
             putShort(totalLength.toShort())
@@ -148,6 +149,80 @@ object UibcProtocol {
             }
 
             // Alignment padding
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
+
+    /**
+     * Constructs a standard WFD UIBC Generic Key event packet (KEY_DOWN = 3, KEY_UP = 4).
+     *
+     * Grounded in WFD Spec Section 4.11.1 (Generic Input Message Format for Key Events):
+     * - Common Packet Header: 4 octets
+     * - Generic Input Type ID: 1 octet (3 = KEY_DOWN, 4 = KEY_UP)
+     * - Length of Describe field: 2 octets (= 5)
+     * - Describe:
+     *   - Reserved: 1 octet (0x00)
+     *   - Key code 1: 2 octets (16-bit big-endian unsigned short)
+     *   - Key code 2: 2 octets (16-bit big-endian unsigned short, 0 if single key)
+     * Total unpadded length: 4 + 1 + 2 + 5 = 12 octets (16-bit aligned).
+     *
+     * @param isDown True for KEY_DOWN (3), false for KEY_UP (4)
+     * @param keyCode1 Key code (e.g. VK_APPS = 0x5D for Windows context menu)
+     * @param keyCode2 Optional second key code
+     * @param timestamp Optional 16-bit timestamp
+     */
+    fun buildGenericKeyEvent(
+        isDown: Boolean,
+        keyCode1: Int,
+        keyCode2: Int = 0,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
+        val describeLength = 5 // 1 reserved + 2 keycode1 + 2 keycode2
+        val genericMessageLength = 1 + 2 + describeLength // 1 type + 2 length + 5 describe = 8
+        val unpaddedTotalLength = headerSize + genericMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 0 Generic)
+            val octet1 = (UibcInputCategory.GENERIC.value and 0x0F)
+            put(octet1.toByte())
+
+            // Octets 2-3: Length (16 bits)
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            // Generic Input Type ID (1 octet)
+            val typeId = if (isDown) GenericInputType.KEY_DOWN.value else GenericInputType.KEY_UP.value
+            put(typeId.toByte())
+
+            // Length of Describe field (2 octets)
+            putShort(describeLength.toShort())
+
+            // Describe field:
+            // 1. Reserved (1 octet)
+            put(0.toByte())
+            // 2. Key Code 1 (2 octets)
+            putShort((keyCode1 and 0xFFFF).toShort())
+            // 3. Key Code 2 (2 octets)
+            putShort((keyCode2 and 0xFFFF).toShort())
+
             if (paddingNeeded > 0) {
                 put(0.toByte())
             }

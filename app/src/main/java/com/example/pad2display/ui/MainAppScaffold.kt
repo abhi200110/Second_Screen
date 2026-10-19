@@ -201,7 +201,16 @@ fun MainAppScaffold(
                     InputScreen(
                         uibcState = uibcState,
                         isTouchEnabled = isTouchEnabled,
-                        onToggleTouch = { isTouchEnabled = !isTouchEnabled }
+                        onToggleTouch = { isTouchEnabled = !isTouchEnabled },
+                        onToggleSmartDoubleClick = {
+                            service?.setSmartDoubleClick(!uibcState.isSmartDoubleClickEnabled)
+                        },
+                        onToggleDoubleTapStabilizer = {
+                            service?.setDoubleTapStabilizer(!uibcState.isDoubleTapStabilizerEnabled)
+                        },
+                        onToggleLongPressRightClick = {
+                            service?.setLongPressRightClick(!uibcState.isLongPressRightClickEnabled)
+                        }
                     )
                 }
                 NavTab.SETTINGS -> {

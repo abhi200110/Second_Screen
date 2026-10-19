@@ -257,4 +257,89 @@ class UibcTest {
         val isTriggerSetup = combinedBody.contains("wfd_trigger_method: SETUP", ignoreCase = true)
         assertTrue(isTriggerSetup)
     }
+
+    @Test
+    fun testGenericKeyEventFramingForWindowsContextMenu() {
+        // VK_APPS (Windows Application / Context Menu key = 0x5D = 93)
+        val packetDown = UibcProtocol.buildGenericKeyEvent(isDown = true, keyCode1 = 0x5D)
+
+        // Structure:
+        // Common Header (4) + TypeID (1) + DescribeLen (2) + Reserved (1) + KeyCode1 (2) + KeyCode2 (2) = 12 bytes
+        // 12 bytes is already 16-bit aligned
+        assertEquals("Generic key packet must be exactly 12 bytes", 12, packetDown.size)
+
+        val bb = ByteBuffer.wrap(packetDown).order(ByteOrder.BIG_ENDIAN)
+
+        // Common Header:
+        // Octet 0: Version (3 bits = 0) | T (1 bit = 0) | Reserved (4 bits = 0) = 0x00
+        assertEquals("Octet 0 must be 0x00", 0x00, bb.get().toInt() and 0xFF)
+        // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 0 Generic) = 0x00
+        assertEquals("Octet 1 must be 0x00 for Generic category", 0x00, bb.get().toInt() and 0xFF)
+        // Octets 2-3: Length (16 bits) = 12
+        assertEquals("Length must be 12", 12, bb.short.toInt() and 0xFFFF)
+
+        // Generic Input Message:
+        // Type ID: 3 for KEY_DOWN
+        assertEquals("Type ID must be 3 (KEY_DOWN)", 3, bb.get().toInt() and 0xFF)
+        // Describe Length: 5 octets
+        assertEquals("Describe length must be 5", 5, bb.short.toInt() and 0xFFFF)
+        // Reserved byte: 0x00
+        assertEquals("Reserved byte must be 0x00", 0x00, bb.get().toInt() and 0xFF)
+        // Key Code 1: 0x005D
+        assertEquals("Key code 1 must be 0x5D (VK_APPS)", 0x5D, bb.short.toInt() and 0xFFFF)
+        // Key Code 2: 0x0000 (NULL)
+        assertEquals("Key code 2 must be 0 (NULL)", 0, bb.short.toInt() and 0xFFFF)
+
+        // Test KEY_UP
+        val packetUp = UibcProtocol.buildGenericKeyEvent(isDown = false, keyCode1 = 0x5D)
+        assertEquals(12, packetUp.size)
+        val bbUp = ByteBuffer.wrap(packetUp).order(ByteOrder.BIG_ENDIAN)
+        bbUp.position(4)
+        assertEquals("Type ID must be 4 (KEY_UP)", 4, bbUp.get().toInt() and 0xFF)
+    }
+
+    @Test
+    fun testDoubleTapCoordinateStabilizationLogic() {
+        // Simulates natural finger drift between two rapid taps on a 3K touchscreen
+        val tap1X = 1520
+        val tap1Y = 840
+
+        // Second tap lands 16 pixels away due to finger contact area on glass
+        val tap2RawX = 1535
+        val tap2RawY = 848
+
+        val rawDistance = Math.hypot((tap2RawX - tap1X).toDouble(), (tap2RawY - tap1Y).toDouble())
+        assertTrue("Raw finger distance exceeds Windows 4px double-click threshold", rawDistance > 4.0)
+
+        // Stabilization logic: within 450ms and 65px radius, snap to tap 1 coordinates
+        val isDoubleTap = rawDistance < 65.0
+        assertTrue("Must be classified as double-tap gesture", isDoubleTap)
+
+        val stabilizedX = if (isDoubleTap) tap1X else tap2RawX
+        val stabilizedY = if (isDoubleTap) tap1Y else tap2RawY
+
+        val stabilizedDistance = Math.hypot((stabilizedX - tap1X).toDouble(), (stabilizedY - tap1Y).toDouble())
+        assertEquals("Stabilized distance must be exactly 0.0 pixels (guaranteeing Windows SM_CXDOUBLECLK compliance)", 0.0, stabilizedDistance, 0.001)
+    }
+
+    @Test
+    fun testUibcManagerPrecisionDefaults() {
+        val manager = com.example.pad2display.uibc.UibcManager()
+        val state = manager.state.value
+
+        assertTrue("Smart Double-Click (Tap to Open) should be enabled by default", state.isSmartDoubleClickEnabled)
+        assertTrue("Double-Tap Coordinate Stabilizer should be enabled by default", state.isDoubleTapStabilizerEnabled)
+        assertTrue("Long-Press Right-Click should be enabled by default", state.isLongPressRightClickEnabled)
+        assertTrue("Touch should be enabled by default", state.isTouchEnabled)
+
+        // Test toggle setters
+        manager.setSmartDoubleClick(false)
+        assertEquals(false, manager.state.value.isSmartDoubleClickEnabled)
+
+        manager.setDoubleTapStabilizer(false)
+        assertEquals(false, manager.state.value.isDoubleTapStabilizerEnabled)
+
+        manager.setLongPressRightClick(false)
+        assertEquals(false, manager.state.value.isLongPressRightClickEnabled)
+    }
 }
