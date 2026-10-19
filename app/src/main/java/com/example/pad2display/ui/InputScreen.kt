@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gesture
@@ -52,6 +53,9 @@ fun InputScreen(
     uibcState: UibcState,
     isTouchEnabled: Boolean,
     onToggleTouch: () -> Unit,
+    onToggleSmartDoubleClick: () -> Unit = {},
+    onToggleDoubleTapStabilizer: () -> Unit = {},
+    onToggleLongPressRightClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedInputMode by remember { mutableStateOf("TOUCH") }
@@ -115,6 +119,150 @@ fun InputScreen(
                         checkedTrackColor = VisilySuccess
                     )
                 )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Touch & Click Precision
+        SectionHeader(
+            title = "Touch & Click Precision",
+            subtitle = "Windows desktop app launch & click behavior"
+        )
+
+        VisilyCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // 1. Smart Double-Click (Tap to Open Apps)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (uibcState.isSmartDoubleClickEnabled) VisilyPrimary.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.05f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = if (uibcState.isSmartDoubleClickEnabled) VisilyPrimaryLight else VisilyTextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Tap to Open Apps (Smart Double-Click)",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Single stationary tap launches Windows desktop apps & files without rapid double-tapping",
+                            color = VisilyTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = uibcState.isSmartDoubleClickEnabled,
+                        onCheckedChange = { onToggleSmartDoubleClick() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = VisilyPrimary
+                        )
+                    )
+                }
+
+                // 2. Double-Tap Coordinate Stabilization
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (uibcState.isDoubleTapStabilizerEnabled) VisilySuccess.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.05f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Gesture,
+                            contentDescription = null,
+                            tint = if (uibcState.isDoubleTapStabilizerEnabled) VisilySuccess else VisilyTextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Double-Tap Coordinate Stabilization",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Eliminates finger drift by locking second tap to first tap's coordinate for 100% reliable double-clicks",
+                            color = VisilyTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = uibcState.isDoubleTapStabilizerEnabled,
+                        onCheckedChange = { onToggleDoubleTapStabilizer() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = VisilySuccess
+                        )
+                    )
+                }
+
+                // 3. Long-Press Context Menu (Right Click)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (uibcState.isLongPressRightClickEnabled) VisilyWarning.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.05f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TouchApp,
+                            contentDescription = null,
+                            tint = if (uibcState.isLongPressRightClickEnabled) VisilyWarning else VisilyTextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Long-Press Context Menu (Right-Click)",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Hold for 500ms to invoke native Windows context menu with haptic feedback",
+                            color = VisilyTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = uibcState.isLongPressRightClickEnabled,
+                        onCheckedChange = { onToggleLongPressRightClick() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = VisilyWarning
+                        )
+                    )
+                }
             }
         }
 

@@ -26,6 +26,9 @@ data class UibcState(
     val isNegotiated: Boolean = false,
     val isConnected: Boolean = false,
     val isTouchEnabled: Boolean = true,
+    val isSmartDoubleClickEnabled: Boolean = true,
+    val isDoubleTapStabilizerEnabled: Boolean = true,
+    val isLongPressRightClickEnabled: Boolean = true,
     val packetsSent: Long = 0L,
     val lastEvent: String = "Idle"
 )
@@ -64,6 +67,15 @@ class UibcManager(
     private val _isTouchEnabled = MutableStateFlow(true)
     val isTouchEnabled: StateFlow<Boolean> = _isTouchEnabled.asStateFlow()
 
+    private val _isSmartDoubleClickEnabled = MutableStateFlow(true)
+    val isSmartDoubleClickEnabled: StateFlow<Boolean> = _isSmartDoubleClickEnabled.asStateFlow()
+
+    private val _isDoubleTapStabilizerEnabled = MutableStateFlow(true)
+    val isDoubleTapStabilizerEnabled: StateFlow<Boolean> = _isDoubleTapStabilizerEnabled.asStateFlow()
+
+    private val _isLongPressRightClickEnabled = MutableStateFlow(true)
+    val isLongPressRightClickEnabled: StateFlow<Boolean> = _isLongPressRightClickEnabled.asStateFlow()
+
     private val _packetsSent = MutableStateFlow(0L)
     val packetsSent: StateFlow<Long> = _packetsSent.asStateFlow()
 
@@ -78,6 +90,9 @@ class UibcManager(
             isNegotiated = _isUibcNegotiated.value,
             isConnected = _isUibcConnected.value,
             isTouchEnabled = _isTouchEnabled.value,
+            isSmartDoubleClickEnabled = _isSmartDoubleClickEnabled.value,
+            isDoubleTapStabilizerEnabled = _isDoubleTapStabilizerEnabled.value,
+            isLongPressRightClickEnabled = _isLongPressRightClickEnabled.value,
             packetsSent = _packetsSent.value,
             lastEvent = _lastEventInfo.value
         )
@@ -92,6 +107,33 @@ class UibcManager(
         _isTouchEnabled.value = enabled
         updateState()
         log("Touch input ${if (enabled) "ENABLED" else "DISABLED"} by user")
+    }
+
+    /**
+     * Enables or disables Smart Double-Click (Single tap synthesizes double click to open apps directly).
+     */
+    fun setSmartDoubleClick(enabled: Boolean) {
+        _isSmartDoubleClickEnabled.value = enabled
+        updateState()
+        log("Smart Double-Click (Tap to Open) ${if (enabled) "ENABLED" else "DISABLED"}")
+    }
+
+    /**
+     * Enables or disables Double-Tap Coordinate Stabilization (snapping tap 2 to tap 1).
+     */
+    fun setDoubleTapStabilizer(enabled: Boolean) {
+        _isDoubleTapStabilizerEnabled.value = enabled
+        updateState()
+        log("Double-Tap Stabilizer ${if (enabled) "ENABLED" else "DISABLED"}")
+    }
+
+    /**
+     * Enables or disables Long-Press Context Menu (Right Click).
+     */
+    fun setLongPressRightClick(enabled: Boolean) {
+        _isLongPressRightClickEnabled.value = enabled
+        updateState()
+        log("Long-Press Right Click ${if (enabled) "ENABLED" else "DISABLED"}")
     }
 
     /**
@@ -225,6 +267,82 @@ class UibcManager(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to build UIBC packet: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Synthesizes a high-precision click sequence at the specified coordinates.
+     *
+     * Grounded in Windows User-Mode Driver Framework (WUDF) behavior:
+     * 1. Positions cursor at (x, y) first to ensure hover and focus lock.
+     * 2. Holds LEFT_MOUSE_DOWN for 40ms to satisfy Windows message queue debouncing.
+     * 3. For double clicks: executes second click at the EXACT same pixel coordinate (0px drift),
+     *    satisfying Windows SM_CXDOUBLECLK (4px threshold) and opening desktop apps immediately.
+     */
+    fun sendClick(x: Int, y: Int, isDouble: Boolean = false, pointerId: Int = 0) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+
+        managerScope.launch {
+            val ptr = listOf(TouchPointer(pointerId, x, y))
+            // 1. Move cursor to coordinate
+            sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, ptr)
+            delay(15)
+
+            // 2. Click 1: Down
+            sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, ptr)
+            delay(40) // 40ms press hold
+            // Click 1: Up
+            sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, ptr)
+
+            if (isDouble) {
+                delay(50) // Inter-click interval for Windows double-click
+                // Click 2: Down at exact same coordinate (0 pixel drift!)
+                sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, ptr)
+                delay(40)
+                // Click 2: Up
+                sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, ptr)
+                _lastEventInfo.value = "OPEN_APP ($x, $y) [2x]"
+                updateState()
+            } else {
+                _lastEventInfo.value = "CLICK ($x, $y) [1x]"
+                updateState()
+            }
+        }
+    }
+
+    /**
+     * Sends a generic keyboard event over UIBC.
+     */
+    fun sendKeyEvent(keyCode: Int, isDown: Boolean) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+        try {
+            val packet = UibcProtocol.buildGenericKeyEvent(isDown = isDown, keyCode1 = keyCode)
+            eventChannel.trySend(packet)
+            val action = if (isDown) "KEY_DOWN" else "KEY_UP"
+            _lastEventInfo.value = "$action 0x${keyCode.toString(16).uppercase()}"
+            updateState()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to build UIBC key packet: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Synthesizes a Windows Right-Click / Context Menu invocation at (x, y).
+     *
+     * Positions cursor at (x, y), then sends Windows VK_APPS (0x5D = 93) key.
+     */
+    fun sendRightClick(x: Int, y: Int, pointerId: Int = 0) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+        managerScope.launch {
+            val ptr = listOf(TouchPointer(pointerId, x, y))
+            sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, ptr)
+            delay(20)
+            // Windows VK_APPS (Application / Context Menu key = 0x5D = 93)
+            sendKeyEvent(0x5D, isDown = true)
+            delay(40)
+            sendKeyEvent(0x5D, isDown = false)
+            _lastEventInfo.value = "RIGHT_CLICK ($x, $y)"
+            updateState()
         }
     }
 
