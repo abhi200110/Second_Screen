@@ -15,9 +15,49 @@ import java.nio.ByteOrder
 /**
  * UIBC Input Category (4 bits in Common Packet Header).
  */
+/**
+ * UIBC Input Category (4 bits in Common Packet Header).
+ */
 enum class UibcInputCategory(val value: Int) {
     GENERIC(0),
     HIDC(1)
+}
+
+/**
+ * UIBC HIDC Input Path (1 octet in HIDC Message Header).
+ * Grounded in WFD Spec Section 4.11.2, Table 4-6.
+ */
+enum class HidInputPath(val value: Int) {
+    INFRARED(0),
+    USB(1),
+    BLUETOOTH(2),
+    ZIGBEE(3),
+    WIFI(4),
+    VENDOR_SPECIFIC(255)
+}
+
+/**
+ * UIBC HIDC HID Type (1 octet in HIDC Message Header).
+ * Grounded in WFD Spec Section 4.11.2, Table 4-7.
+ */
+enum class HidType(val value: Int) {
+    KEYBOARD(0),
+    MOUSE(1),
+    SINGLE_TOUCH(2),
+    MULTI_TOUCH(3),
+    JOYSTICK(4),
+    CAMERA(5),
+    GESTURE(6),
+    REMOTE_CONTROLLER(7)
+}
+
+/**
+ * UIBC HIDC Usage (1 octet in HIDC Message Header).
+ * Grounded in WFD Spec Section 4.11.2.
+ */
+enum class HidUsage(val value: Int) {
+    INPUT_REPORT(0),
+    REPORT_DESCRIPTOR(1)
 }
 
 /**
@@ -58,6 +98,58 @@ data class TouchPointer(
 object UibcProtocol {
 
     /**
+     * Standard Windows Multi-Touch Touchscreen HID Report Descriptor (75 octets).
+     *
+     * Grounded in:
+     * - Microsoft Learn: "Sample Report Descriptors for Windows Touchscreen Devices"
+     * - USB HID Usage Tables for Digitizers (Usage Page 0x0D, Touch Screen 0x04)
+     * - Declares 15-bit high-resolution absolute coordinates (0..32767) mapped to the active display.
+     */
+    val WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR = byteArrayOf(
+        0x05.toByte(), 0x0D.toByte(),         // USAGE_PAGE (Digitizers)
+        0x09.toByte(), 0x04.toByte(),         // USAGE (Touch Screen)
+        0xA1.toByte(), 0x01.toByte(),         // COLLECTION (Application)
+        0x85.toByte(), 0x01.toByte(),         //   REPORT_ID (1)
+        0x09.toByte(), 0x22.toByte(),         //   USAGE (Finger)
+        0xA1.toByte(), 0x02.toByte(),         //     COLLECTION (Logical)
+        0x09.toByte(), 0x42.toByte(),         //       USAGE (Tip Switch)
+        0x15.toByte(), 0x00.toByte(),         //       LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x01.toByte(),         //       LOGICAL_MAXIMUM (1)
+        0x75.toByte(), 0x01.toByte(),         //       REPORT_SIZE (1)
+        0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
+        0x09.toByte(), 0x32.toByte(),         //       USAGE (In Range)
+        0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
+        0x95.toByte(), 0x06.toByte(),         //       REPORT_COUNT (6) - Padding to 1 byte
+        0x81.toByte(), 0x03.toByte(),         //       INPUT (Cnst,Ary,Abs)
+        0x75.toByte(), 0x08.toByte(),         //       REPORT_SIZE (8)
+        0x09.toByte(), 0x51.toByte(),         //       USAGE (Contact Identifier)
+        0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
+        0x05.toByte(), 0x01.toByte(),         //       USAGE_PAGE (Generic Desktop)
+        0x26.toByte(), 0xFF.toByte(), 0x7F.toByte(), // LOGICAL_MAXIMUM (32767)
+        0x75.toByte(), 0x10.toByte(),         //       REPORT_SIZE (16)
+        0x55.toByte(), 0x00.toByte(),         //       UNIT_EXPONENT (0)
+        0x65.toByte(), 0x00.toByte(),         //       UNIT (None)
+        0x09.toByte(), 0x30.toByte(),         //       USAGE (X)
+        0x35.toByte(), 0x00.toByte(),         //       PHYSICAL_MINIMUM (0)
+        0x46.toByte(), 0xFF.toByte(), 0x7F.toByte(), // PHYSICAL_MAXIMUM (32767)
+        0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
+        0x09.toByte(), 0x31.toByte(),         //       USAGE (Y)
+        0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
+        0xC0.toByte(),                        //     END_COLLECTION (Logical)
+        0x05.toByte(), 0x0D.toByte(),         //   USAGE_PAGE (Digitizers)
+        0x09.toByte(), 0x54.toByte(),         //   USAGE (Contact count)
+        0x25.toByte(), 0x7F.toByte(),         //   LOGICAL_MAXIMUM (127)
+        0x95.toByte(), 0x01.toByte(),         //   REPORT_COUNT (1)
+        0x75.toByte(), 0x08.toByte(),         //   REPORT_SIZE (8)
+        0x81.toByte(), 0x02.toByte(),         //   INPUT (Data,Var,Abs)
+        0xC0.toByte()                         // END_COLLECTION (Application)
+    )
+
+    /**
      * Constructs a standard WFD UIBC Generic Touch / Mouse event packet.
      *
      * Packet structure:
@@ -65,9 +157,10 @@ object UibcProtocol {
      *    - Octet 0:
      *      - Version: 3 bits (0b000)
      *      - T (timestamp flag): 1 bit (0 = no timestamp, 1 = timestamp present)
-     *      - Input Category: 4 bits (0 = Generic)
+     *      - Reserved: 4 bits (0x00)
      *    - Octet 1:
-     *      - Reserved: 8 bits (0x00)
+     *      - Reserved: 4 bits (0x00)
+     *      - Input Category: 4 bits (0 = Generic)
      *    - Octets 2-3:
      *      - Length: 16 bits (big-endian unsigned short). Total payload size in octets,
      *        measured from bit 0 to end of body, including 16-bit alignment padding.
@@ -230,4 +323,306 @@ object UibcProtocol {
 
         return buffer.array()
     }
+
+    /**
+     * Constructs a WFD UIBC HIDC Report Descriptor packet (Usage = 0x01).
+     *
+     * Grounded in WFD Spec Section 4.11.2 (HIDC Message Format):
+     * - Common Packet Header: 4 octets (Input Category = 1 HIDC)
+     * - HIDC Message:
+     *   - HID Input Path: 1 octet (1 = USB)
+     *   - HID Type: 1 octet (3 = MultiTouch, 1 = Mouse, 0 = Keyboard)
+     *   - Usage: 1 octet (1 = Report Descriptor)
+     *   - Length of HIDC: 2 octets (16-bit big-endian unsigned short = descriptor.size)
+     *   - HIDC Value: descriptor.size octets
+     * - Alignment Padding: 0 or 1 octet to align to 16 bits.
+     */
+    fun buildHidcReportDescriptorPacket(
+        inputPath: Int = HidInputPath.USB.value,
+        hidType: Int = HidType.MULTI_TOUCH.value,
+        descriptor: ByteArray = WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
+        val hidcMessageLength = 1 + 1 + 1 + 2 + descriptor.size
+        val unpaddedTotalLength = headerSize + hidcMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 1 HIDC)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
+
+            // Octets 2-3: Length (16 bits)
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            // HIDC Message:
+            // 1. HID Input Path (1 octet)
+            put((inputPath and 0xFF).toByte())
+            // 2. HID Type (1 octet)
+            put((hidType and 0xFF).toByte())
+            // 3. Usage (1 octet: 0x01 = Report Descriptor)
+            put(HidUsage.REPORT_DESCRIPTOR.value.toByte())
+            // 4. Length of HIDC (2 octets)
+            putShort((descriptor.size and 0xFFFF).toShort())
+            // 5. HIDC Value (Descriptor bytes)
+            put(descriptor)
+
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
+
+    /**
+     * Constructs a WFD UIBC HIDC Touch Input Report packet (Usage = 0x00).
+     *
+     * Maps normalized video coordinates to 15-bit subpixel coordinates (0..32767)
+     * adhering to the WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.
+     *
+     * @param isDown True if contact is touching the screen (Tip Switch = 1), false on release
+     * @param contactId Tracking ID of the finger contact (0..127)
+     * @param normX Normalized X relative to negotiated video stream resolution
+     * @param normY Normalized Y relative to negotiated video stream resolution
+     * @param videoWidth Negotiated video width (e.g. 1920, 3000)
+     * @param videoHeight Negotiated video height (e.g. 1080, 2120)
+     * @param timestamp Optional 16-bit RTP timestamp
+     */
+    fun buildHidcTouchReportPacket(
+        isDown: Boolean,
+        contactId: Int,
+        normX: Int,
+        normY: Int,
+        videoWidth: Int,
+        videoHeight: Int,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
+
+        val hidX = ((normX.toDouble() / videoWidth.coerceAtLeast(1)) * 32767.0).toInt().coerceIn(0, 32767)
+        val hidY = ((normY.toDouble() / videoHeight.coerceAtLeast(1)) * 32767.0).toInt().coerceIn(0, 32767)
+
+        val reportSize = 8 // 1 ReportID + 1 Tip/Range + 1 ContactID + 2 X + 2 Y + 1 ContactCount
+        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 13 bytes
+        val unpaddedTotalLength = headerSize + hidcMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            // Octet 0
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            // Octet 1: HIDC Category (0x01)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
+
+            // Octets 2-3: Total Length
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            // HIDC Message:
+            // 1. HID Input Path (1 octet: USB = 1)
+            put(HidInputPath.USB.value.toByte())
+            // 2. HID Type (1 octet: MultiTouch = 3)
+            put(HidType.MULTI_TOUCH.value.toByte())
+            // 3. Usage (1 octet: Input Report = 0)
+            put(HidUsage.INPUT_REPORT.value.toByte())
+            // 4. Length of HIDC (2 octets: 8)
+            putShort(reportSize.toShort())
+
+            // 5. Touch Report (8 octets, Little Endian for HID values per USB HID specification)
+            // Byte 0: Report ID (0x01)
+            put(0x01.toByte())
+            // Byte 1: Tip Switch (bit 0) | In Range (bit 1) -> 0x03 when down, 0x00 when lifted
+            val status = if (isDown) 0x03 else 0x00
+            put(status.toByte())
+            // Byte 2: Contact Identifier
+            put((contactId and 0x7F).toByte())
+            // Bytes 3-4: X coordinate (16-bit little endian)
+            put((hidX and 0xFF).toByte())
+            put(((hidX shr 8) and 0xFF).toByte())
+            // Bytes 5-6: Y coordinate (16-bit little endian)
+            put((hidY and 0xFF).toByte())
+            put(((hidY shr 8) and 0xFF).toByte())
+            // Byte 7: Contact count
+            val contactCount = if (isDown) 1 else 0
+            put(contactCount.toByte())
+
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
+
+    /**
+     * Constructs a WFD UIBC HIDC Mouse Input Report packet (Usage = 0x00).
+     *
+     * Grounded in WFD Spec Appendix E.10 (Default USB Mouse Report):
+     * - Byte 0: Button bitmask (Bit 0: Left, Bit 1: Right, Bit 2: Middle)
+     * - Byte 1: Signed 8-bit X relative displacement (-127..127)
+     * - Byte 2: Signed 8-bit Y relative displacement (-127..127)
+     * - Byte 3: Signed 8-bit Wheel displacement (-127..127)
+     */
+    fun buildHidcMouseReportPacket(
+        buttons: Int,
+        dx: Int,
+        dy: Int,
+        wheel: Int = 0,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
+
+        val reportSize = 4 // 1 buttons + 1 dx + 1 dy + 1 wheel
+        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 9 bytes
+        val unpaddedTotalLength = headerSize + hidcMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            // Octet 0
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            // Octet 1: HIDC Category (0x01)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
+
+            // Octets 2-3: Total Length
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            // HIDC Message:
+            // 1. HID Input Path (1 octet: USB = 1)
+            put(HidInputPath.USB.value.toByte())
+            // 2. HID Type (1 octet: Mouse = 1)
+            put(HidType.MOUSE.value.toByte())
+            // 3. Usage (1 octet: Input Report = 0)
+            put(HidUsage.INPUT_REPORT.value.toByte())
+            // 4. Length of HIDC (2 octets: 4)
+            putShort(reportSize.toShort())
+
+            // 5. Mouse Report (4 octets)
+            // Byte 0: Buttons (bit 0 = Left, bit 1 = Right, bit 2 = Middle)
+            put((buttons and 0x07).toByte())
+            // Byte 1: X displacement (signed 8-bit: -127..127)
+            put(dx.coerceIn(-127, 127).toByte())
+            // Byte 2: Y displacement (signed 8-bit: -127..127)
+            put(dy.coerceIn(-127, 127).toByte())
+            // Byte 3: Wheel (signed 8-bit: -127..127)
+            put(wheel.coerceIn(-127, 127).toByte())
+
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
+
+    /**
+     * Constructs a WFD UIBC HIDC Keyboard Input Report packet (Usage = 0x00).
+     *
+     * Grounded in WFD Spec Appendix E.6 (Default USB Keyboard Report):
+     * - Byte 0: Modifier bitmask (Ctrl, Shift, Alt, GUI)
+     * - Byte 1: Reserved (0x00)
+     * - Byte 2: Keycode (USB HID usage code, e.g. 0x65 for Context Menu/Application key)
+     * - Bytes 3-7: Up to 5 additional keycodes (0x00 if single key)
+     */
+    fun buildHidcKeyboardReportPacket(
+        modifiers: Int,
+        keyCode: Int,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
+
+        val reportSize = 8 // 1 modifiers + 1 reserved + 6 keycodes
+        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 13 bytes
+        val unpaddedTotalLength = headerSize + hidcMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            // Octet 0
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            // Octet 1: HIDC Category (0x01)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
+
+            // Octets 2-3: Total Length
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            // HIDC Message:
+            // 1. HID Input Path (1 octet: USB = 1)
+            put(HidInputPath.USB.value.toByte())
+            // 2. HID Type (1 octet: Keyboard = 0)
+            put(HidType.KEYBOARD.value.toByte())
+            // 3. Usage (1 octet: Input Report = 0)
+            put(HidUsage.INPUT_REPORT.value.toByte())
+            // 4. Length of HIDC (2 octets: 8)
+            putShort(reportSize.toShort())
+
+            // 5. Keyboard Report (8 octets)
+            // Byte 0: Modifiers (bit 0 = LCtrl, bit 1 = LShift, bit 2 = LAlt, bit 3 = LGUI...)
+            put((modifiers and 0xFF).toByte())
+            // Byte 1: Reserved
+            put(0.toByte())
+            // Byte 2: Keycode (USB HID usage)
+            put((keyCode and 0xFF).toByte())
+            // Bytes 3-7: Unused key slots
+            put(0.toByte())
+            put(0.toByte())
+            put(0.toByte())
+            put(0.toByte())
+            put(0.toByte())
+
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
 }
+

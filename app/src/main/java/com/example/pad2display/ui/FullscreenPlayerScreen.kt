@@ -190,6 +190,7 @@ fun FullscreenPlayerScreen(
 
                             val videoW = videoFormat?.width ?: selectedResolution.nominalWidth
                             val videoH = videoFormat?.height ?: selectedResolution.nominalHeight
+                            uibcManager.setVideoDimensions(videoW, videoH)
 
                             val pointerCount = event.pointerCount.coerceIn(1, 10)
                             val pointers = (0 until pointerCount).map { i ->

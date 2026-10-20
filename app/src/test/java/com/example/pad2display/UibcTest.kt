@@ -342,4 +342,161 @@ class UibcTest {
         manager.setLongPressRightClick(false)
         assertEquals(false, manager.state.value.isLongPressRightClickEnabled)
     }
+
+    @Test
+    fun testHidcReportDescriptorPacketFraming() {
+        val packet = UibcProtocol.buildHidcReportDescriptorPacket()
+
+        // Common Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Descriptor (82) + Pad (1) = 92 bytes
+        assertEquals(92, packet.size)
+
+        val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+        val octet0 = bb.get().toInt() and 0xFF
+        val octet1 = bb.get().toInt() and 0xFF
+        val totalLength = bb.short.toInt() and 0xFFFF
+
+        assertEquals("Octet 0 must be 0x00 for Version 0, T=0", 0x00, octet0)
+        assertEquals("Octet 1 must be 0x01 for HIDC Category", 0x01, octet1)
+        assertEquals("Total length must match packet size", 92, totalLength)
+
+        val path = bb.get().toInt() and 0xFF
+        val hidType = bb.get().toInt() and 0xFF
+        val usage = bb.get().toInt() and 0xFF
+        val descLen = bb.short.toInt() and 0xFFFF
+
+        assertEquals("Path must be USB (1)", 1, path)
+        assertEquals("HID Type must be MultiTouch (3)", 3, hidType)
+        assertEquals("Usage must be Report Descriptor (1)", 1, usage)
+        assertEquals("Descriptor length must match descriptor size", UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size, descLen)
+
+        val payload = ByteArray(descLen)
+        bb.get(payload)
+        assertTrue("Payload must match WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR", payload.contentEquals(UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR))
+    }
+
+    @Test
+    fun testHidcTouchReportPacketFraming() {
+        // Down event at center of 1920x1080 display (960, 540)
+        val downPacket = UibcProtocol.buildHidcTouchReportPacket(
+            isDown = true,
+            contactId = 0,
+            normX = 960,
+            normY = 540,
+            videoWidth = 1920,
+            videoHeight = 1080
+        )
+
+        // Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Report (8) = 17 bytes -> padded to 18
+        assertEquals(18, downPacket.size)
+
+        val bb = ByteBuffer.wrap(downPacket).order(ByteOrder.BIG_ENDIAN)
+        assertEquals(0x00, bb.get().toInt() and 0xFF)
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // HIDC
+        assertEquals(18, bb.short.toInt() and 0xFFFF) // Length
+
+        assertEquals(1, bb.get().toInt() and 0xFF) // USB
+        assertEquals(3, bb.get().toInt() and 0xFF) // MultiTouch
+        assertEquals(0, bb.get().toInt() and 0xFF) // Input Report
+        assertEquals(8, bb.short.toInt() and 0xFFFF) // Report Size
+
+        // Touch Report payload (Little Endian for USB HID coordinates)
+        val reportId = bb.get().toInt() and 0xFF
+        val status = bb.get().toInt() and 0xFF
+        val contactId = bb.get().toInt() and 0xFF
+        val xLow = bb.get().toInt() and 0xFF
+        val xHigh = bb.get().toInt() and 0xFF
+        val hidX = xLow or (xHigh shl 8)
+        val yLow = bb.get().toInt() and 0xFF
+        val yHigh = bb.get().toInt() and 0xFF
+        val hidY = yLow or (yHigh shl 8)
+        val count = bb.get().toInt() and 0xFF
+        val padding = bb.get().toInt() and 0xFF
+
+        assertEquals("Report ID must be 1", 1, reportId)
+        assertEquals("Status must be 0x03 (Tip Switch 1 + In Range 1)", 0x03, status)
+        assertEquals("Contact ID must be 0", 0, contactId)
+        // 960 / 1920 * 32767 = 16383 (0x3FFF)
+        assertEquals("HID X coordinate must be 16383", 16383, hidX)
+        assertEquals("HID Y coordinate must be 16383", 16383, hidY)
+        assertEquals("Contact count must be 1", 1, count)
+        assertEquals("Padding byte must be 0", 0, padding)
+
+        // Up event
+        val upPacket = UibcProtocol.buildHidcTouchReportPacket(
+            isDown = false,
+            contactId = 0,
+            normX = 960,
+            normY = 540,
+            videoWidth = 1920,
+            videoHeight = 1080
+        )
+        val bbUp = ByteBuffer.wrap(upPacket).order(ByteOrder.BIG_ENDIAN)
+        bbUp.position(10) // Skip header (4) + HIDC message header (5) + reportId (1)
+        val upStatus = bbUp.get().toInt() and 0xFF
+        assertEquals("Up status must be 0x00 (Tip Switch 0 + In Range 0)", 0x00, upStatus)
+    }
+
+    @Test
+    fun testHidcMouseReportPacketFraming() {
+        val packet = UibcProtocol.buildHidcMouseReportPacket(
+            buttons = 0x01, // Left Click
+            dx = 25,
+            dy = -15,
+            wheel = 1
+        )
+
+        // Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Report (4) = 13 bytes -> padded to 14
+        assertEquals(14, packet.size)
+
+        val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+        assertEquals(0x00, bb.get().toInt() and 0xFF)
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // HIDC
+        assertEquals(14, bb.short.toInt() and 0xFFFF) // Length
+
+        assertEquals(1, bb.get().toInt() and 0xFF) // USB
+        assertEquals(1, bb.get().toInt() and 0xFF) // Mouse
+        assertEquals(0, bb.get().toInt() and 0xFF) // Input Report
+        assertEquals(4, bb.short.toInt() and 0xFFFF) // Report size
+
+        val buttons = bb.get().toInt() and 0xFF
+        val dx = bb.get().toInt()
+        val dy = bb.get().toInt()
+        val wheel = bb.get().toInt()
+        val padding = bb.get().toInt() and 0xFF
+
+        assertEquals("Buttons must be 0x01 (Left Button)", 1, buttons)
+        assertEquals("Delta X must be 25", 25, dx)
+        assertEquals("Delta Y must be -15", -15, dy)
+        assertEquals("Wheel must be 1", 1, wheel)
+        assertEquals("Padding byte must be 0", 0, padding)
+    }
+
+    @Test
+    fun testHidcKeyboardReportPacketFraming() {
+        val packet = UibcProtocol.buildHidcKeyboardReportPacket(
+            modifiers = 0,
+            keyCode = 0x65 // USB HID Usage for Application / Context Menu
+        )
+
+        // Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Report (8) = 17 bytes -> padded to 18
+        assertEquals(18, packet.size)
+
+        val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+        assertEquals(0x00, bb.get().toInt() and 0xFF)
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // HIDC
+        assertEquals(18, bb.short.toInt() and 0xFFFF) // Length
+
+        assertEquals(1, bb.get().toInt() and 0xFF) // USB
+        assertEquals(0, bb.get().toInt() and 0xFF) // Keyboard
+        assertEquals(0, bb.get().toInt() and 0xFF) // Input Report
+        assertEquals(8, bb.short.toInt() and 0xFFFF) // Report size
+
+        val mod = bb.get().toInt() and 0xFF
+        val reserved = bb.get().toInt() and 0xFF
+        val key = bb.get().toInt() and 0xFF
+
+        assertEquals("Modifiers must be 0", 0, mod)
+        assertEquals("Reserved must be 0", 0, reserved)
+        assertEquals("Keycode must be 0x65", 0x65, key)
+    }
 }

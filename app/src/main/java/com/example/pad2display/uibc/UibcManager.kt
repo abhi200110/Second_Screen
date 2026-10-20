@@ -199,6 +199,21 @@ class UibcManager(
                     _isUibcConnected.value = true
                     updateState()
                     log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
+
+                    // Immediately transmit Windows Touchscreen HID Report Descriptor over HIDC (Usage = 0x01)
+                    // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
+                    try {
+                        val descPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                            inputPath = HidInputPath.USB.value,
+                            hidType = HidType.MULTI_TOUCH.value,
+                            descriptor = UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR
+                        )
+                        outStream.write(descPacket)
+                        outStream.flush()
+                        log(">>> Dispatched HIDC Touchscreen Report Descriptor (${UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size} bytes, Usage=0x01, Type=MultiTouch) to Windows VHF!")
+                    } catch (e: Exception) {
+                        log("Notice: Error sending HID descriptor: ${e.message}")
+                    }
                     break
                 } catch (e: Exception) {
                     try {
@@ -248,8 +263,24 @@ class UibcManager(
         }
     }
 
+    private var videoWidth: Int = 1920
+    private var videoHeight: Int = 1080
+    private var lastCursorX: Int = 0
+    private var lastCursorY: Int = 0
+
+    /**
+     * Updates active video stream resolution for accurate 15-bit HID coordinate normalization.
+     */
+    fun setVideoDimensions(width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            videoWidth = width
+            videoHeight = height
+        }
+    }
+
     /**
      * Enqueues a touch or stylus event for transmission to the Windows PC.
+     * Dispatches both HIDC (Windows Virtual HID Framework) and Generic (WFD standard) packets.
      */
     fun sendTouchEvent(type: GenericInputType, pointers: List<TouchPointer>) {
         if (!_isTouchEnabled.value || !_isUibcConnected.value) {
@@ -257,12 +288,39 @@ class UibcManager(
         }
 
         try {
+            val primary = pointers.firstOrNull() ?: return
+            val isDown = (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN || type == GenericInputType.MOUSE_MOVE_TOUCH_MOVE)
+
+            // 1. Dispatch HIDC Touch Report (Windows Virtual HID Touchscreen Digitizer)
+            val hidcTouchPacket = UibcProtocol.buildHidcTouchReportPacket(
+                isDown = isDown,
+                contactId = primary.pointerId,
+                normX = primary.x,
+                normY = primary.y,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight
+            )
+            eventChannel.trySend(hidcTouchPacket)
+
+            // 2. Dispatch HIDC Mouse Report (Windows Virtual HID Mouse relative deltas + buttons)
+            val dx = if (lastCursorX != 0) (primary.x - lastCursorX).coerceIn(-127, 127) else 0
+            val dy = if (lastCursorY != 0) (primary.y - lastCursorY).coerceIn(-127, 127) else 0
+            lastCursorX = primary.x
+            lastCursorY = primary.y
+            val mouseButtons = if (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN) 0x01 else 0x00
+            val hidcMousePacket = UibcProtocol.buildHidcMouseReportPacket(
+                buttons = mouseButtons,
+                dx = dx,
+                dy = dy
+            )
+            eventChannel.trySend(hidcMousePacket)
+
+            // 3. Dispatch Generic Touch Report (Android / Generic Miracast fallback)
             val packet = UibcProtocol.buildGenericTouchEvent(type, pointers)
             val success = eventChannel.trySend(packet).isSuccess
             if (success) {
-                val primary = pointers.firstOrNull()
-                val toolType = if (primary?.isStylus == true) "Stylus" else "Touch"
-                _lastEventInfo.value = "${type.name.substringAfterLast("_")} $toolType P=${pointers.size} (${primary?.x}, ${primary?.y})"
+                val toolType = if (primary.isStylus) "Stylus" else "Touch"
+                _lastEventInfo.value = "${type.name.substringAfterLast("_")} $toolType P=${pointers.size} (${primary.x}, ${primary.y})"
                 updateState()
             }
         } catch (e: Exception) {
@@ -275,7 +333,7 @@ class UibcManager(
      *
      * Grounded in Windows User-Mode Driver Framework (WUDF) behavior:
      * 1. Positions cursor at (x, y) first to ensure hover and focus lock.
-     * 2. Holds LEFT_MOUSE_DOWN for 40ms to satisfy Windows message queue debouncing.
+     * 2. Holds LEFT_MOUSE_DOWN and Touch Down for 40ms to satisfy Windows message queue debouncing.
      * 3. For double clicks: executes second click at the EXACT same pixel coordinate (0px drift),
      *    satisfying Windows SM_CXDOUBLECLK (4px threshold) and opening desktop apps immediately.
      */
@@ -311,13 +369,23 @@ class UibcManager(
     }
 
     /**
-     * Sends a generic keyboard event over UIBC.
+     * Sends keyboard event over UIBC via both HIDC and Generic formats.
      */
     fun sendKeyEvent(keyCode: Int, isDown: Boolean) {
         if (!_isTouchEnabled.value || !_isUibcConnected.value) return
         try {
+            // 1. HIDC Keyboard Report (USB HID Usage Table: 0x65 for Application/Context Menu)
+            val usbKeyCode = if (keyCode == 0x5D) 0x65 else keyCode
+            val hidcKeyPacket = UibcProtocol.buildHidcKeyboardReportPacket(
+                modifiers = 0,
+                keyCode = if (isDown) usbKeyCode else 0x00
+            )
+            eventChannel.trySend(hidcKeyPacket)
+
+            // 2. Generic Keyboard Report
             val packet = UibcProtocol.buildGenericKeyEvent(isDown = isDown, keyCode1 = keyCode)
             eventChannel.trySend(packet)
+
             val action = if (isDown) "KEY_DOWN" else "KEY_UP"
             _lastEventInfo.value = "$action 0x${keyCode.toString(16).uppercase()}"
             updateState()
@@ -329,7 +397,7 @@ class UibcManager(
     /**
      * Synthesizes a Windows Right-Click / Context Menu invocation at (x, y).
      *
-     * Positions cursor at (x, y), then sends Windows VK_APPS (0x5D = 93) key.
+     * Dispatches HIDC Mouse Right Click (Button 2) and Windows Application Menu Key (0x65 / 0x5D).
      */
     fun sendRightClick(x: Int, y: Int, pointerId: Int = 0) {
         if (!_isTouchEnabled.value || !_isUibcConnected.value) return
@@ -337,10 +405,19 @@ class UibcManager(
             val ptr = listOf(TouchPointer(pointerId, x, y))
             sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, ptr)
             delay(20)
-            // Windows VK_APPS (Application / Context Menu key = 0x5D = 93)
+
+            // 1. HIDC Mouse Right Click Down (Button 2 = 0x02)
+            val rightDown = UibcProtocol.buildHidcMouseReportPacket(buttons = 0x02, dx = 0, dy = 0)
+            eventChannel.trySend(rightDown)
+            delay(40)
+            val rightUp = UibcProtocol.buildHidcMouseReportPacket(buttons = 0x00, dx = 0, dy = 0)
+            eventChannel.trySend(rightUp)
+
+            // 2. Windows VK_APPS / USB HID Application Menu key (0x5D / 0x65)
             sendKeyEvent(0x5D, isDown = true)
             delay(40)
             sendKeyEvent(0x5D, isDown = false)
+
             _lastEventInfo.value = "RIGHT_CLICK ($x, $y)"
             updateState()
         }
