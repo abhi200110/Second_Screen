@@ -532,5 +532,27 @@ sequenceDiagram
   - Added unit tests in `UibcTest.kt` verifying generic key packet framing, coordinate stabilization math, and default precision settings.
   - Verified `./gradlew.bat test`, `./gradlew.bat assembleDebug`, and `./gradlew.bat assembleRelease` pass with 0 errors.
 
+### Milestone 10.6: Windows Virtual HID Framework (HIDC) Touchscreen Support (Completed)
+- **Windows Virtual HID Framework (HIDC / `vhf.sys`) Touchscreen Protocol Integration**:
+  - In addition to UIBC Category 0 (GENERIC), the Windows 10/11 Miracast stack employs the Virtual HID Framework (`vhf.sys` / `WUDFHost.exe`) for native OS-level touch and pointer injection.
+  - Implemented UIBC Category 1 (`HIDC`):
+    - `WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR`: Microsoft official sample 82-byte HID report descriptor with 15-bit subpixel X/Y coordinate range (`0..32767`), Tip Switch, In Range, Contact ID, and Contact Count.
+    - `buildHidcReportDescriptorPacket`: Common header (4 bytes, Category = 1 HIDC) + HIDC message header (Path = 1 USB, Type = 3 MultiTouch, Usage = 1 Report Descriptor, Length = 82) + 82-byte descriptor payload + 1-byte 16-bit alignment padding (total 92 bytes).
+    - `buildHidcTouchReportPacket`: 8-byte Touch Report mapping normalized video coordinates to 15-bit Little-Endian USB HID coordinates (`Tip Switch`, `In Range`, `Contact ID`, `X`, `Y`, `Contact Count`).
+    - `buildHidcMouseReportPacket`: Standard 4-byte USB Mouse Boot Report (`buttons`, `dx`, `dy`, `wheel`).
+    - `buildHidcKeyboardReportPacket`: Standard 8-byte USB Keyboard Boot Report with USB HID key code mapping (e.g. `0x65` for Application Menu key).
+- **Driver Initialization & Device Registration**:
+  - Transmits `WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR` immediately upon TCP connect to Windows port 50000, signaling `WUDFHost.exe` to invoke `VhfCreate` and instantiate the virtual "HID-compliant touch screen" device in Windows Device Manager.
+- **Triple-Stack Parallel Input Dispatch**:
+  - `sendTouchEvent`: Dispatches HIDC Touch Report, HIDC Mouse Report (relative deltas), and Generic Touch Report simultaneously for universal Windows Miracast compatibility.
+  - `sendClick`: High-precision click engine sending synchronized HIDC touch contact, HIDC mouse button, and generic click events.
+  - `sendKeyEvent`: Sends HIDC keyboard reports and generic VK codes.
+- **Video Dimension Synchronization**:
+  - Updated `FullscreenPlayerScreen.kt` to feed active decoded video dimensions (`videoW`, `videoH`) directly to `UibcManager.setVideoDimensions`.
+- **Comprehensive Unit Test Suite & Build Verification**:
+  - Added unit tests in `UibcTest.kt`: `testHidcReportDescriptorPacketFraming`, `testHidcTouchReportPacketFraming`, `testHidcMouseReportPacketFraming`, and `testHidcKeyboardReportPacketFraming`.
+  - 100% test pass rate across all 25 unit tests (`./gradlew.bat test`).
+  - Verified `./gradlew.bat clean test assembleDebug assembleRelease` on `dev` branch with 0 errors.
+
 
 
