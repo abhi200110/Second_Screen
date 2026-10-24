@@ -291,7 +291,7 @@ class UibcManager(
             val primary = pointers.firstOrNull() ?: return
             val isDown = (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN || type == GenericInputType.MOUSE_MOVE_TOUCH_MOVE)
 
-            // 1. Dispatch HIDC Touch Report (Windows Virtual HID Touchscreen Digitizer)
+            // Dispatch HIDC Touch Report directly to Windows Virtual HID Framework (VHF) Touchscreen
             val hidcTouchPacket = UibcProtocol.buildHidcTouchReportPacket(
                 isDown = isDown,
                 contactId = primary.pointerId,
@@ -300,27 +300,11 @@ class UibcManager(
                 videoWidth = videoWidth,
                 videoHeight = videoHeight
             )
-            eventChannel.trySend(hidcTouchPacket)
-
-            // 2. Dispatch HIDC Mouse Report (Windows Virtual HID Mouse relative deltas + buttons)
-            val dx = if (lastCursorX != 0) (primary.x - lastCursorX).coerceIn(-127, 127) else 0
-            val dy = if (lastCursorY != 0) (primary.y - lastCursorY).coerceIn(-127, 127) else 0
-            lastCursorX = primary.x
-            lastCursorY = primary.y
-            val mouseButtons = if (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN) 0x01 else 0x00
-            val hidcMousePacket = UibcProtocol.buildHidcMouseReportPacket(
-                buttons = mouseButtons,
-                dx = dx,
-                dy = dy
-            )
-            eventChannel.trySend(hidcMousePacket)
-
-            // 3. Dispatch Generic Touch Report (Android / Generic Miracast fallback)
-            val packet = UibcProtocol.buildGenericTouchEvent(type, pointers)
-            val success = eventChannel.trySend(packet).isSuccess
+            val success = eventChannel.trySend(hidcTouchPacket).isSuccess
             if (success) {
                 val toolType = if (primary.isStylus) "Stylus" else "Touch"
-                _lastEventInfo.value = "${type.name.substringAfterLast("_")} $toolType P=${pointers.size} (${primary.x}, ${primary.y})"
+                val state = if (isDown) "DOWN" else "UP"
+                _lastEventInfo.value = "$state $toolType (${primary.x}, ${primary.y})"
                 updateState()
             }
         } catch (e: Exception) {
@@ -329,11 +313,11 @@ class UibcManager(
     }
 
     /**
-     * Synthesizes a high-precision click sequence at the specified coordinates.
+     * Synthesizes a high-precision touch click sequence at the specified coordinates.
      *
      * Grounded in Windows User-Mode Driver Framework (WUDF) behavior:
-     * 1. Positions cursor at (x, y) first to ensure hover and focus lock.
-     * 2. Holds LEFT_MOUSE_DOWN and Touch Down for 40ms to satisfy Windows message queue debouncing.
+     * 1. Holds Touch Down for 40ms to satisfy Windows message queue debouncing.
+     * 2. Delivers Touch Up with Contact Count = 1 for complete lift-off detection.
      * 3. For double clicks: executes second click at the EXACT same pixel coordinate (0px drift),
      *    satisfying Windows SM_CXDOUBLECLK (4px threshold) and opening desktop apps immediately.
      */
@@ -342,22 +326,19 @@ class UibcManager(
 
         managerScope.launch {
             val ptr = listOf(TouchPointer(pointerId, x, y))
-            // 1. Move cursor to coordinate
-            sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, ptr)
-            delay(15)
 
-            // 2. Click 1: Down
+            // Click 1: Touch Down
             sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, ptr)
-            delay(40) // 40ms press hold
-            // Click 1: Up
+            delay(40) // 40ms press hold for debouncing
+            // Click 1: Touch Up
             sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, ptr)
 
             if (isDouble) {
-                delay(50) // Inter-click interval for Windows double-click
-                // Click 2: Down at exact same coordinate (0 pixel drift!)
+                delay(60) // Inter-tap interval for Windows double-tap app launch
+                // Click 2: Touch Down at exact same coordinate (0 pixel drift!)
                 sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, ptr)
                 delay(40)
-                // Click 2: Up
+                // Click 2: Touch Up
                 sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, ptr)
                 _lastEventInfo.value = "OPEN_APP ($x, $y) [2x]"
                 updateState()

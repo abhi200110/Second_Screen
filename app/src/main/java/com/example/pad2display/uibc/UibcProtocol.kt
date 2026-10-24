@@ -467,8 +467,8 @@ object UibcProtocol {
             // Bytes 5-6: Y coordinate (16-bit little endian)
             put((hidY and 0xFF).toByte())
             put(((hidY shr 8) and 0xFF).toByte())
-            // Byte 7: Contact count
-            val contactCount = if (isDown) 1 else 0
+            // Byte 7: Contact count (always 1 for single-contact report delivery, including lift-off)
+            val contactCount = 1
             put(contactCount.toByte())
 
             if (paddingNeeded > 0) {

@@ -241,8 +241,8 @@ fun FullscreenPlayerScreen(
                                         }
                                     }
 
-                                    // Position mouse cursor immediately at touch location
-                                    uibcManager.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
+                                    // Record touch down parameters; stationary tap will fire sendClick on ACTION_UP,
+                                    // motion beyond 18px slop will initiate drag on ACTION_MOVE.
                                 }
 
                                 MotionEvent.ACTION_MOVE -> {
