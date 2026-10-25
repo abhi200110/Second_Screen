@@ -68,6 +68,10 @@ fun DeveloperScreen(
     miceDiscoveryState: MiceDiscoveryState,
     miceServerState: MiceServerState,
     uibcState: UibcState = UibcState(),
+    audioCodecInfo: String = "Inactive",
+    audioPacketsReceived: Long = 0L,
+    isAudioMuted: Boolean = false,
+    audioVolume: Float = 1.0f,
     streamFps: Int = 60,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
@@ -262,6 +266,37 @@ fun DeveloperScreen(
                         LovableReadout("Heap Allocated", "$totalAllocatedMb MB")
                         LovableReadout("Heap Maximum Limit", "$maxHeapMb MB")
                         LovableReadout("Device Hardware", "Snapdragon 8 Gen 3")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Group 7: PC Audio Streaming Subsystem
+                    TelemetryGroup(
+                        title = "AUDIO SUBSYSTEM (MPEG-TS)",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        LovableReadout("Audio Codec", if (isStreaming) audioCodecInfo else "Standby (AAC/LPCM)")
+                        LovableReadout("Playback Device", "AudioTrack (Low-Latency)")
+                        LovableReadout("Packets Decoded", "$audioPacketsReceived")
+                        LovableReadout("Mute State", if (isAudioMuted) "MUTED" else "ACTIVE (${(audioVolume * 100).toInt()}%)")
+                        LovableReadout("Channel Config", "Stereo (2.0 channels)")
+                    }
+
+                    // Group 8: Audio Pipeline Architecture
+                    TelemetryGroup(
+                        title = "AUDIO PIPELINE ARCHITECTURE",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        LovableReadout("Supported Codecs", "AAC-LC (ADTS), LPCM (16-bit)")
+                        LovableReadout("Transport", "RTP PT=33 (Demuxed from TS)")
+                        LovableReadout("Sample Rates", "48,000 Hz, 44,100 Hz")
+                        LovableReadout("Channels", "Stereo (2.0 channels)")
+                        LovableReadout("DSP Offload", "Qualcomm Hexagon / MediaCodec")
                     }
                 }
 
