@@ -30,7 +30,10 @@ data class UibcState(
     val isDoubleTapStabilizerEnabled: Boolean = true,
     val isLongPressRightClickEnabled: Boolean = true,
     val packetsSent: Long = 0L,
-    val lastEvent: String = "Idle"
+    val lastEvent: String = "Idle",
+    val isStylusActive: Boolean = false,
+    val lastStylusPressure: Float = 0.0f,
+    val lastStylusTilt: String = "0°, 0°"
 )
 
 /**
@@ -86,7 +89,7 @@ class UibcManager(
     val state: StateFlow<UibcState> = _state.asStateFlow()
 
     private fun updateState() {
-        _state.value = UibcState(
+        _state.value = _state.value.copy(
             isNegotiated = _isUibcNegotiated.value,
             isConnected = _isUibcConnected.value,
             isTouchEnabled = _isTouchEnabled.value,
@@ -282,6 +285,43 @@ class UibcManager(
      * Enqueues a touch or stylus event for transmission to the Windows PC.
      * Dispatches both HIDC (Windows Virtual HID Framework) and Generic (WFD standard) packets.
      */
+    /**
+     * Dispatches high-precision active stylus/pen event with pressure and tilt over UIBC.
+     */
+    fun sendStylusEvent(pointer: TouchPointer, isDown: Boolean, inRange: Boolean = true) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+
+        try {
+            val penPacket = UibcProtocol.buildHidcPenReportPacket(
+                isDown = isDown,
+                inRange = inRange,
+                isBarrel = pointer.isBarrelSwitch,
+                isEraser = pointer.isEraser,
+                normX = pointer.x,
+                normY = pointer.y,
+                pressure = if (isDown) pointer.pressure else 0.0f,
+                tiltXDeg = pointer.tiltXDeg,
+                tiltYDeg = pointer.tiltYDeg,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight
+            )
+            val success = eventChannel.trySend(penPacket).isSuccess
+            if (success) {
+                val mode = if (isDown) "DOWN" else if (inRange) "HOVER" else "UP"
+                val pressPct = (pointer.pressure * 100).toInt()
+                _lastEventInfo.value = "Stylus $mode (${pointer.x}, ${pointer.y}) P:$pressPct% T:(${pointer.tiltXDeg.toInt()}°,${pointer.tiltYDeg.toInt()}°)"
+                _state.value = _state.value.copy(
+                    isStylusActive = true,
+                    lastStylusPressure = if (isDown) pointer.pressure else 0.0f,
+                    lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
+                    lastEvent = _lastEventInfo.value
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to build stylus UIBC packet: ${e.message}", e)
+        }
+    }
+
     fun sendTouchEvent(type: GenericInputType, pointers: List<TouchPointer>) {
         if (!_isTouchEnabled.value || !_isUibcConnected.value) {
             return
@@ -290,6 +330,12 @@ class UibcManager(
         try {
             val primary = pointers.firstOrNull() ?: return
             val isDown = (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN || type == GenericInputType.MOUSE_MOVE_TOUCH_MOVE)
+
+            // Route active stylus directly to Windows Pen digitizer
+            if (primary.isStylus) {
+                sendStylusEvent(primary, isDown = isDown, inRange = primary.inRange)
+                return
+            }
 
             // Dispatch HIDC Touch Report directly to Windows Virtual HID Framework (VHF) Touchscreen
             val hidcTouchPacket = UibcProtocol.buildHidcTouchReportPacket(

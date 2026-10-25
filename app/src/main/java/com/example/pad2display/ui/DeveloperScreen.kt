@@ -247,10 +247,10 @@ fun DeveloperScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         LovableReadout("Touch Stack", if (uibcState.isConnected) "CONNECTED (:50000)" else if (uibcState.isNegotiated) "READY" else "LISTENING")
-                        LovableReadout("Driver Model", "Windows KMDF VhfCreate")
+                        LovableReadout("Stylus Digitizer", if (uibcState.isStylusActive) "ACTIVE (P:${(uibcState.lastStylusPressure * 100).toInt()}% ${uibcState.lastStylusTilt})" else "OnePlus Stylo 2 Ready")
                         LovableReadout("Input Reports Sent", "${uibcState.packetsSent}")
                         LovableReadout("Smart Double-Click", if (uibcState.isSmartDoubleClickEnabled) "Active (0.0px drift)" else "Disabled")
-                        LovableReadout("Last Touch Event", uibcState.lastEvent.take(28))
+                        LovableReadout("Last Input Event", uibcState.lastEvent.take(30))
                     }
 
                     // Group 6: Android Process Memory (Real JVM Stats)

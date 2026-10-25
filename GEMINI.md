@@ -694,3 +694,31 @@ sequenceDiagram
   - Created [`HevcTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/HevcTest.kt) covering 2-byte NAL parsing, multi-NAL Annex-B stream extraction, `csd-0` construction, and PMT 0x24/0x1B stream type switching.
   - 100% unit tests passing (`./gradlew.bat test`, 32/32 test cases).
   - Verified clean debug and release builds (`assembleDebug`, `assembleRelease`).
+
+
+### Milestone 13: Active Stylus Pressure & Tilt Support (Completed)
+- **Microsoft Windows Pen Digitizer HID Report Descriptor (`uibc/UibcProtocol.kt`)**:
+  - Grounded in official Microsoft Hardware Dev Center pen specifications.
+  - 92-byte HID Report Descriptor (`WINDOWS_PEN_REPORT_DESCRIPTOR`, Report ID 2) declaring:
+    - Usage Page `0x0D` (Digitizers), Usage `0x02` (Pen), Usage `0x20` (Stylus).
+    - Tip Switch, Barrel Switch (stylus side button), Eraser, Invert, and In-Range hover proximity.
+    - 15-bit high-resolution absolute coordinates (0..32767) mapped to display dimensions.
+    - 12-bit Tip Pressure (0..4095) for ultra-fine Windows Ink stroke variation.
+    - Signed 8-bit X and Y tilt angles (-90° to +90°).
+- **HIDC Pen Report Packet Construction (`buildHidcPenReportPacket`)**:
+  - Encapsulates 10-byte Pen Report into standard WFD UIBC binary packet:
+    - Byte 0: Report ID (`0x02`)
+    - Byte 1: Status Byte (`Tip Switch | Barrel Switch | Eraser | Invert | In Range`)
+    - Bytes 2-5: 16-bit X & Y coordinates (Little Endian)
+    - Bytes 6-7: 16-bit Tip Pressure (0..4095)
+    - Bytes 8-9: Signed 8-bit X & Y tilt angles (-90°..+90°)
+- **Zero-Latency Stylus Pipeline & Hover Support (`FullscreenPlayerScreen.kt` & `UibcManager.kt`)**:
+  - Dedicated stylus routing: Bypasses drag-slop (18px) and synthetic double-click logic when `toolType == TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER` for instantaneous stroke start at exact contact coordinates.
+  - Active hover tracking: Implemented `setOnHoverListener` on the player `SurfaceView` to track in-range stylus hover without touch contact, delivering real-time cursor positioning on Windows before pen-down.
+  - Real-time trigonometric tilt computation from Android `AXIS_TILT` and `AXIS_ORIENTATION`.
+- **UI Telemetry**:
+  - `DeveloperScreen.kt`: Shows live stylus status (`ACTIVE`, pressure percentage, tilt angles).
+- **Automated Verification**:
+  - Created [`StylusTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/StylusTest.kt) with tests for descriptor integrity, hover reporting, 12-bit pressure scaling, signed tilt angles, barrel/eraser buttons, and liftoff.
+  - 100% unit tests passing (`./gradlew.bat test`, 38/38 test cases).
+  - Verified clean debug and release builds (`assembleDebug`, `assembleRelease`).

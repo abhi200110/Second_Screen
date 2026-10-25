@@ -208,14 +208,28 @@ fun FullscreenPlayerScreen(
                                     scaleMode = scaleMode
                                 )
                                 val toolType = event.getToolType(i)
-                                val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
-                                        toolType == MotionEvent.TOOL_TYPE_ERASER
+                                val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+                                val isEraser = toolType == MotionEvent.TOOL_TYPE_ERASER
+                                val tiltRad = event.getAxisValue(MotionEvent.AXIS_TILT, i)
+                                val orientRad = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, i)
+                                val sinTilt = kotlin.math.sin(tiltRad.toDouble())
+                                val tiltXDeg = (kotlin.math.asin((sinTilt * kotlin.math.sin(orientRad.toDouble())).coerceIn(-1.0, 1.0)) * (180.0 / Math.PI)).toFloat()
+                                val tiltYDeg = (kotlin.math.asin((sinTilt * (-kotlin.math.cos(orientRad.toDouble()))).coerceIn(-1.0, 1.0)) * (180.0 / Math.PI)).toFloat()
+                                val buttonState = event.buttonState
+                                val isBarrel = (buttonState and (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_STYLUS_PRIMARY)) != 0
+                                val isEraserBtn = isEraser || (buttonState and (MotionEvent.BUTTON_TERTIARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+
                                 TouchPointer(
                                     pointerId = event.getPointerId(i),
                                     x = nx,
                                     y = ny,
                                     isStylus = isStylus,
-                                    pressure = event.getPressure(i)
+                                    pressure = event.getPressure(i),
+                                    tiltXDeg = tiltXDeg,
+                                    tiltYDeg = tiltYDeg,
+                                    isEraser = isEraserBtn,
+                                    isBarrelSwitch = isBarrel,
+                                    inRange = true
                                 )
                             }
 
@@ -228,43 +242,54 @@ fun FullscreenPlayerScreen(
                                     downTime = System.currentTimeMillis()
                                     downX = event.x
                                     downY = event.y
-                                    isDragging = false
 
-                                    // Long-press timer (550ms) for Windows Context Menu / Right-Click
-                                    longPressJob?.cancel()
-                                    if (uibcState.isLongPressRightClickEnabled && !primary.isStylus) {
-                                        longPressJob = coroutineScope.launch {
-                                            kotlinx.coroutines.delay(550)
-                                            if (!isDragging) {
-                                                try {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                                } catch (_: Exception) {}
-                                                uibcManager.sendRightClick(currentNx, currentNy, primary.pointerId)
-                                                isDragging = true // Mark as handled to suppress click on ACTION_UP
+                                    if (primary.isStylus) {
+                                        // Active stylus: Instant zero-latency stroke initiation with pressure
+                                        isDragging = true
+                                        uibcManager.sendStylusEvent(primary, isDown = true, inRange = true)
+                                    } else {
+                                        isDragging = false
+                                        // Long-press timer (550ms) for Windows Context Menu / Right-Click
+                                        longPressJob?.cancel()
+                                        if (uibcState.isLongPressRightClickEnabled) {
+                                            longPressJob = coroutineScope.launch {
+                                                kotlinx.coroutines.delay(550)
+                                                if (!isDragging) {
+                                                    try {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                    } catch (_: Exception) {}
+                                                    uibcManager.sendRightClick(currentNx, currentNy, primary.pointerId)
+                                                    isDragging = true // Mark as handled to suppress click on ACTION_UP
+                                                }
                                             }
                                         }
                                     }
-
-                                    // Record touch down parameters; stationary tap will fire sendClick on ACTION_UP,
-                                    // motion beyond 18px slop will initiate drag on ACTION_MOVE.
                                 }
 
                                 MotionEvent.ACTION_MOVE -> {
-                                    val dist = kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
-                                    if (dist > 18.0) { // Drag slop
-                                        longPressJob?.cancel()
-                                        if (!isDragging) {
-                                            isDragging = true
-                                            // Press down to initiate Windows dragging / selection
-                                            uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, pointers)
+                                    if (primary.isStylus) {
+                                        // Active stylus: continuous stroke updates with pressure & tilt
+                                        uibcManager.sendStylusEvent(primary, isDown = true, inRange = true)
+                                    } else {
+                                        val dist = kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
+                                        if (dist > 18.0) { // Drag slop
+                                            longPressJob?.cancel()
+                                            if (!isDragging) {
+                                                isDragging = true
+                                                // Press down to initiate Windows dragging / selection
+                                                uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, pointers)
+                                            }
+                                            uibcManager.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
                                         }
-                                        uibcManager.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
                                     }
                                 }
 
                                 MotionEvent.ACTION_UP -> {
                                     longPressJob?.cancel()
-                                    if (isDragging) {
+                                    if (primary.isStylus) {
+                                        uibcManager.sendStylusEvent(primary, isDown = false, inRange = false)
+                                        isDragging = false
+                                    } else if (isDragging) {
                                         // End dragging
                                         uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
                                         isDragging = false
@@ -312,6 +337,46 @@ fun FullscreenPlayerScreen(
                             }
 
                             true
+                        }
+
+                        setOnHoverListener { hoverView, event ->
+                            if (isTouchEnabled && uibcManager != null) {
+                                val toolType = event.getToolType(0)
+                                if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+                                    val videoW = videoFormat?.width ?: selectedResolution.nominalWidth
+                                    val videoH = videoFormat?.height ?: selectedResolution.nominalHeight
+                                    uibcManager.setVideoDimensions(videoW, videoH)
+                                    val (nx, ny) = UibcCoordinateTransformer.transform(
+                                        touchX = event.x,
+                                        touchY = event.y,
+                                        viewWidth = hoverView.width,
+                                        viewHeight = hoverView.height,
+                                        videoWidth = videoW,
+                                        videoHeight = videoH,
+                                        scaleMode = scaleMode
+                                    )
+                                    val tiltRad = event.getAxisValue(MotionEvent.AXIS_TILT, 0)
+                                    val orientRad = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, 0)
+                                    val sinTilt = kotlin.math.sin(tiltRad.toDouble())
+                                    val tiltXDeg = (kotlin.math.asin((sinTilt * kotlin.math.sin(orientRad.toDouble())).coerceIn(-1.0, 1.0)) * (180.0 / Math.PI)).toFloat()
+                                    val tiltYDeg = (kotlin.math.asin((sinTilt * (-kotlin.math.cos(orientRad.toDouble()))).coerceIn(-1.0, 1.0)) * (180.0 / Math.PI)).toFloat()
+                                    val inRange = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
+                                    val ptr = TouchPointer(
+                                        pointerId = 0,
+                                        x = nx,
+                                        y = ny,
+                                        isStylus = true,
+                                        pressure = 0.0f,
+                                        tiltXDeg = tiltXDeg,
+                                        tiltYDeg = tiltYDeg,
+                                        isEraser = toolType == MotionEvent.TOOL_TYPE_ERASER,
+                                        inRange = inRange
+                                    )
+                                    uibcManager.sendStylusEvent(ptr, isDown = false, inRange = inRange)
+                                    return@setOnHoverListener true
+                                }
+                            }
+                            false
                         }
                     }
                 }
