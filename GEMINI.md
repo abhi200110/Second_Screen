@@ -764,3 +764,20 @@ sequenceDiagram
   - 100% unit tests passing (`./gradlew.bat test`, 49/49 test cases).
   - Both debug and release builds verified clean (`./gradlew.bat assembleDebug assembleRelease`).
   - Installed and verified live on physical OnePlus Pad 2 (`4a0a11c1`) with confirmed UIBC touch event delivery over TCP port 50000.
+
+
+### Protocol Bug Fix: UIBC Touch Lift-Off Contact Count & Driver Sanitization (Completed)
+- **Root-Cause Analysis (Windows HID Class Driver & USB HID Digitizer Specification)**:
+  - **Stuck Touch Contact Bug**: In `UibcProtocol.kt:buildHidcTouchReportPacket`, Byte 7 (`Contact count`) was hardcoded to `1` regardless of whether the finger was down (`isDown = true`) or lifted (`isDown = false`).
+  - Per the USB HID Digitizer specification and Microsoft Learn Windows Touchscreen driver requirements, `Contact count` specifies the total number of contacts actively touching the screen surface.
+  - When a lift-off packet was transmitted with `Tip Switch = 0`, `In Range = 0`, but `Contact count = 1`, Windows interpreted the report as inconsistent (declaring 1 contact active while finger 0 is lifted), dropping the lift-off event.
+  - Consequently, Contact 0 remained permanently stuck in the `DOWN` state on Windows. All subsequent touches and taps were discarded by Windows as redundant inputs on an already-down contact, preventing single clicks and double-clicks from opening apps or folders.
+  - **Unnegotiated Descriptor Cleanup**: In M4 `SET_PARAMETER`, Windows negotiated `hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=50000`. `SingleTouch` (Pen) was not negotiated. Transmitting an unnegotiated HID Type 2 (`SingleTouch`) descriptor immediately after `MultiTouch` risked session reset by `WUDFHost.exe`.
+- **Implementation & Bug Resolution**:
+  - In [`UibcProtocol.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcProtocol.kt), updated `contactCount` to dynamic evaluation: `val contactCount = if (isDown) 1 else 0`. Lift-off reports now transmit `Tip Switch = 0`, `In Range = 0`, and `Contact count = 0`, allowing Windows to immediately emit `WM_POINTERUP` / `WM_LBUTTONUP` and complete click and double-click actions cleanly.
+  - In [`UibcManager.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcManager.kt), cleansed `connect()` to dispatch strictly the negotiated `MultiTouch` Touchscreen Report Descriptor (82 bytes) to Windows VHF, avoiding unnegotiated device type conflicts.
+  - In [`UibcTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/UibcTest.kt), added unit test assertions validating that `upCount == 0` on lift-off.
+- **Verification**:
+  - 100% unit tests passing (`./gradlew.bat test --no-daemon`, 49/49 test cases).
+  - Clean debug and release builds verified (`./gradlew.bat assembleDebug --no-daemon`, `./gradlew.bat assembleRelease --no-daemon`).
+  - Changes safely merged into `dev` integration branch (commits `4db2f56` and `2488ece`).
