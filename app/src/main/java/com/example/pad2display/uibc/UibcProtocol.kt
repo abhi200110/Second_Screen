@@ -89,7 +89,12 @@ data class TouchPointer(
     val x: Int,
     val y: Int,
     val isStylus: Boolean = false,
-    val pressure: Float = 1.0f
+    val pressure: Float = 1.0f,
+    val tiltXDeg: Float = 0.0f,
+    val tiltYDeg: Float = 0.0f,
+    val isEraser: Boolean = false,
+    val isBarrelSwitch: Boolean = false,
+    val inRange: Boolean = true
 )
 
 /**
@@ -148,6 +153,64 @@ object UibcProtocol {
         0x81.toByte(), 0x02.toByte(),         //   INPUT (Data,Var,Abs)
         0xC0.toByte()                         // END_COLLECTION (Application)
     )
+    /**
+     * Standard Windows Digitizer Pen / Stylus HID Report Descriptor (65 octets, Report ID 2).
+     *
+     * Grounded in:
+     * - Microsoft Hardware Dev Center: "Sample Report Descriptors for Windows Pen Devices"
+     * - USB HID Usage Tables for Digitizers (Usage Page 0x0D, Pen 0x02, Stylus 0x20)
+     * - Declares Tip Switch, Barrel Switch, Eraser, Invert, In-Range, 15-bit X/Y coordinates (0..32767),
+     *   12-bit Tip Pressure (0..4095), and 8-bit X/Y Tilt (-90° to +90°).
+     */
+    val WINDOWS_PEN_REPORT_DESCRIPTOR = byteArrayOf(
+        0x05.toByte(), 0x0D.toByte(),         // USAGE_PAGE (Digitizers)
+        0x09.toByte(), 0x02.toByte(),         // USAGE (Pen)
+        0xA1.toByte(), 0x01.toByte(),         // COLLECTION (Application)
+        0x85.toByte(), 0x02.toByte(),         //   REPORT_ID (2)
+        0x09.toByte(), 0x20.toByte(),         //   USAGE (Stylus)
+        0xA1.toByte(), 0x00.toByte(),         //   COLLECTION (Physical)
+        0x09.toByte(), 0x42.toByte(),         //     USAGE (Tip Switch)
+        0x09.toByte(), 0x44.toByte(),         //     USAGE (Barrel Switch)
+        0x09.toByte(), 0x45.toByte(),         //     USAGE (Eraser)
+        0x09.toByte(), 0x3C.toByte(),         //     USAGE (Invert)
+        0x09.toByte(), 0x32.toByte(),         //     USAGE (In Range)
+        0x15.toByte(), 0x00.toByte(),         //     LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x01.toByte(),         //     LOGICAL_MAXIMUM (1)
+        0x75.toByte(), 0x01.toByte(),         //     REPORT_SIZE (1)
+        0x95.toByte(), 0x05.toByte(),         //     REPORT_COUNT (5)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0x95.toByte(), 0x03.toByte(),         //     REPORT_COUNT (3) - Padding bits to 1 byte
+        0x81.toByte(), 0x03.toByte(),         //     INPUT (Cnst,Ary,Abs)
+        0x05.toByte(), 0x01.toByte(),         //     USAGE_PAGE (Generic Desktop)
+        0x26.toByte(), 0xFF.toByte(), 0x7F.toByte(), // LOGICAL_MAXIMUM (32767)
+        0x75.toByte(), 0x10.toByte(),         //     REPORT_SIZE (16)
+        0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
+        0x09.toByte(), 0x30.toByte(),         //     USAGE (X)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0x09.toByte(), 0x31.toByte(),         //     USAGE (Y)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0x05.toByte(), 0x0D.toByte(),         //     USAGE_PAGE (Digitizers)
+        0x09.toByte(), 0x30.toByte(),         //     USAGE (Tip Pressure)
+        0x26.toByte(), 0xFF.toByte(), 0x0F.toByte(), // LOGICAL_MAXIMUM (4095)
+        0x75.toByte(), 0x10.toByte(),         //     REPORT_SIZE (16)
+        0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0x09.toByte(), 0x3D.toByte(),         //     USAGE (X Tilt)
+        0x15.toByte(), 0xA6.toByte(),         //     LOGICAL_MINIMUM (-90)
+        0x25.toByte(), 0x5A.toByte(),         //     LOGICAL_MAXIMUM (90)
+        0x75.toByte(), 0x08.toByte(),         //     REPORT_SIZE (8)
+        0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0x09.toByte(), 0x3E.toByte(),         //     USAGE (Y Tilt)
+        0x15.toByte(), 0xA6.toByte(),         //     LOGICAL_MINIMUM (-90)
+        0x25.toByte(), 0x5A.toByte(),         //     LOGICAL_MAXIMUM (90)
+        0x75.toByte(), 0x08.toByte(),         //     REPORT_SIZE (8)
+        0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0xC0.toByte(),                        //   END_COLLECTION (Physical)
+        0xC0.toByte()                         // END_COLLECTION (Application)
+    )
+
 
     /**
      * Constructs a standard WFD UIBC Generic Touch / Mouse event packet.
@@ -624,5 +687,124 @@ object UibcProtocol {
 
         return buffer.array()
     }
-}
+    /**
+     * Constructs a WFD UIBC HIDC Pen / Stylus Input Report packet (Report ID 2).
+     *
+     * Conforms to Microsoft Pen Input Specifications:
+     * - 10-byte report payload:
+     *   - Byte 0: Report ID (0x02)
+     *   - Byte 1: Status byte:
+     *       bit 0: Tip Switch (1 when pen tip is touching, 0 when hovering)
+     *       bit 1: Barrel Switch (1 when stylus side button is pressed)
+     *       bit 2: Eraser (1 when eraser button is active)
+     *       bit 3: Invert (1 when inverted stylus tip)
+     *       bit 4: In Range (1 when stylus is in hover proximity or touching)
+     *       bits 5..7: Reserved (0)
+     *   - Bytes 2-3: X coordinate (16-bit unsigned little endian, 0..32767)
+     *   - Bytes 4-5: Y coordinate (16-bit unsigned little endian, 0..32767)
+     *   - Bytes 6-7: Tip Pressure (16-bit unsigned little endian, 0..4095)
+     *   - Byte 8: X Tilt (signed 8-bit, -90°..+90°)
+     *   - Byte 9: Y Tilt (signed 8-bit, -90°..+90°)
+     */
+    fun buildHidcPenReportPacket(
+        isDown: Boolean,
+        inRange: Boolean,
+        isBarrel: Boolean,
+        isEraser: Boolean,
+        normX: Int,
+        normY: Int,
+        pressure: Float,
+        tiltXDeg: Float,
+        tiltYDeg: Float,
+        videoWidth: Int = 1920,
+        videoHeight: Int = 1080,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
 
+        val hidX = if (videoWidth > 0) {
+            ((normX.toLong() * 32767L) / videoWidth).toInt().coerceIn(0, 32767)
+        } else 0
+        val hidY = if (videoHeight > 0) {
+            ((normY.toLong() * 32767L) / videoHeight).toInt().coerceIn(0, 32767)
+        } else 0
+
+        val pressureVal = (pressure.coerceIn(0.0f, 1.0f) * 4095.0f).toInt().coerceIn(0, 4095)
+        val tiltXVal = tiltXDeg.toInt().coerceIn(-90, 90)
+        val tiltYVal = tiltYDeg.toInt().coerceIn(-90, 90)
+
+        val reportSize = 10 // 1 ID + 1 status + 2 X + 2 Y + 2 Pressure + 1 TiltX + 1 TiltY
+        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 15 bytes
+        val unpaddedTotalLength = headerSize + hidcMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            // Octet 1: HIDC Category (0x01)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
+
+            // Octets 2-3: Total Length
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            // HIDC Message:
+            // 1. HID Input Path (1 octet: USB = 1)
+            put(HidInputPath.USB.value.toByte())
+            // 2. HID Type (1 octet: SingleTouch / Pen Digitizer = 2)
+            put(HidType.SINGLE_TOUCH.value.toByte())
+            // 3. Usage (1 octet: Input Report = 0)
+            put(HidUsage.INPUT_REPORT.value.toByte())
+            // 4. Length of HIDC (2 octets: 10)
+            putShort(reportSize.toShort())
+
+            // 5. Pen Report (10 octets, Little Endian for HID values)
+            // Byte 0: Report ID (0x02)
+            put(0x02.toByte())
+            // Byte 1: Status Byte
+            var status = 0
+            if (isDown) status = status or 0x01 // Tip Switch
+            if (isBarrel) status = status or 0x02 // Barrel Switch
+            if (isEraser) status = status or 0x04 // Eraser
+            if (isEraser) status = status or 0x08 // Invert
+            if (inRange) status = status or 0x10 // In Range
+            put(status.toByte())
+
+            // Bytes 2-3: X coordinate (16-bit little endian)
+            put((hidX and 0xFF).toByte())
+            put(((hidX shr 8) and 0xFF).toByte())
+
+            // Bytes 4-5: Y coordinate (16-bit little endian)
+            put((hidY and 0xFF).toByte())
+            put(((hidY shr 8) and 0xFF).toByte())
+
+            // Bytes 6-7: Tip Pressure (16-bit little endian)
+            put((pressureVal and 0xFF).toByte())
+            put(((pressureVal shr 8) and 0xFF).toByte())
+
+            // Byte 8: X Tilt (signed 8-bit: -90..90)
+            put(tiltXVal.toByte())
+
+            // Byte 9: Y Tilt (signed 8-bit: -90..90)
+            put(tiltYVal.toByte())
+
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
+
+}
