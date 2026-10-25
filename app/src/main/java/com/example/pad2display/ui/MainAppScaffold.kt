@@ -1,6 +1,7 @@
 package com.example.pad2display.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,18 +27,19 @@ import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.SecondScreenService
-import com.example.pad2display.uibc.UibcState
 import com.example.pad2display.ui.components.SecondScreenTopBar
+import com.example.pad2display.ui.components.dimensionsLabel
 
+/**
+ * Main Application Shell matching the Lovable UI Design System (pixel-perfect-session-bridge).
+ */
 @Composable
 fun MainAppScaffold(
     service: SecondScreenService?,
     modifier: Modifier = Modifier
 ) {
-    // Current navigation tab
-    var currentTab by remember { mutableStateOf(NavTab.HOME) }
-    var isDeveloperScreenOpen by remember { mutableStateOf(false) }
-    var isDeveloperModeEnabled by remember { mutableStateOf(true) }
+    // Current navigation tab (Lovable 5 tabs: Overview, Session, Mirror, Diagnostics, Settings)
+    var currentTab by remember { mutableStateOf(NavTab.OVERVIEW) }
     var isFullscreenPlayerOpen by remember { mutableStateOf(false) }
 
     // Display scale mode state (persisted across screens)
@@ -96,131 +98,139 @@ fun MainAppScaffold(
         return
     }
 
-    // Developer Diagnostics Screen Overlay
-    if (isDeveloperScreenOpen) {
-        DeveloperScreen(
-            connectionState = connectionState,
-            connectionMode = connectionMode,
-            rtspState = rtspState,
-            rtpStats = rtpStats,
-            videoFormat = videoFormat,
-            miceDiscoveryState = miceDiscoveryState,
-            miceServerState = miceServerState,
-            eventLogs = eventLogs,
-            onClose = { isDeveloperScreenOpen = false },
-            onClearLogs = { service?.clearLogs() },
-            onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }
-        )
-        return
-    }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTabletLandscape = maxWidth >= 600.dp
 
-    // Primary 5-Tab Scaffold
-    Scaffold(
-        topBar = {
-            SecondScreenTopBar(
-                connectionState = connectionState,
-                onOpenDeveloperMode = { isDeveloperScreenOpen = true },
-                onOpenSettings = { currentTab = NavTab.SETTINGS }
-            )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = VisilySurface,
-                contentColor = VisilyTextSecondary,
-                tonalElevation = 8.dp
-            ) {
-                NavTab.entries.forEach { tab ->
-                    val isSelected = currentTab == tab
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { currentTab = tab },
-                        icon = {
-                            Icon(
-                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.title,
-                                modifier = Modifier.size(22.dp)
+        Scaffold(
+            topBar = {
+                SecondScreenTopBar(
+                    connectionState = connectionState,
+                    currentTab = currentTab,
+                    onTabSelected = { currentTab = it },
+                    showTabletNav = isTabletLandscape
+                )
+            },
+            bottomBar = {
+                if (!isTabletLandscape) {
+                    NavigationBar(
+                        containerColor = LovableTheme.colors.panel,
+                        contentColor = LovableTheme.colors.muted,
+                        tonalElevation = 8.dp
+                    ) {
+                        NavTab.entries.forEach { tab ->
+                            val isSelected = currentTab == tab
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.title,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.title,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = LovableTheme.colors.primary,
+                                    selectedTextColor = LovableTheme.colors.primary,
+                                    unselectedIconColor = LovableTheme.colors.muted,
+                                    unselectedTextColor = LovableTheme.colors.muted,
+                                    indicatorColor = LovableTheme.colors.panel2
+                                )
                             )
-                        },
-                        label = {
-                            Text(
-                                text = tab.title,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = VisilyPrimaryLight,
-                            selectedTextColor = VisilyPrimaryLight,
-                            unselectedIconColor = VisilyTextSecondary,
-                            unselectedTextColor = VisilyTextSecondary,
-                            indicatorColor = VisilyPrimary.copy(alpha = 0.15f)
-                        )
-                    )
-                }
-            }
-        },
-        containerColor = VisilyBg,
-        modifier = modifier.fillMaxSize()
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when (currentTab) {
-                NavTab.HOME -> {
-                    HomeScreen(
-                        connectionState = connectionState,
-                        connectionMode = connectionMode,
-                        isStreaming = isStreaming,
-                        sourceHostName = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Windows PC",
-                        streamFps = streamFps,
-                        streamResolution = videoFormat?.let { "${it.width}×${it.height}" } ?: resolutionPreference.title,
-                        onSelectMode = { mode -> service?.setConnectionMode(mode) },
-                        onOpenFullscreen = { isFullscreenPlayerOpen = true },
-                        onDisconnect = { service?.disconnectSession() },
-                        onRestartDiscovery = { service?.restartActiveMode() }
-                    )
-                }
-                NavTab.DISPLAY -> {
-                    DisplayScreen(
-                        videoFormat = videoFormat,
-                        resolutionPreference = resolutionPreference,
-                        scaleMode = scaleMode,
-                        onSelectScaleMode = { scaleMode = it },
-                        onSelectResolution = { res -> service?.setResolutionPreference(res) },
-                        onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }
-                    )
-                }
-                NavTab.AUDIO -> {
-                    AudioScreen(
-                        rtspState = rtspState
-                    )
-                }
-                NavTab.INPUT -> {
-                    InputScreen(
-                        uibcState = uibcState,
-                        isTouchEnabled = isTouchEnabled,
-                        onToggleTouch = { isTouchEnabled = !isTouchEnabled },
-                        onToggleSmartDoubleClick = {
-                            service?.setSmartDoubleClick(!uibcState.isSmartDoubleClickEnabled)
-                        },
-                        onToggleDoubleTapStabilizer = {
-                            service?.setDoubleTapStabilizer(!uibcState.isDoubleTapStabilizerEnabled)
-                        },
-                        onToggleLongPressRightClick = {
-                            service?.setLongPressRightClick(!uibcState.isLongPressRightClickEnabled)
                         }
-                    )
+                    }
                 }
-                NavTab.SETTINGS -> {
-                    SettingsScreen(
-                        connectionMode = connectionMode,
-                        isDeveloperModeEnabled = isDeveloperModeEnabled,
-                        onToggleDeveloperMode = { isDeveloperModeEnabled = it },
-                        onOpenDeveloperScreen = { isDeveloperScreenOpen = true },
-                        onClearLogs = { service?.clearLogs() }
-                    )
+            },
+            containerColor = LovableTheme.colors.background,
+            modifier = Modifier.fillMaxSize()
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when (currentTab) {
+                    NavTab.OVERVIEW -> {
+                        HomeScreen(
+                            connectionState = connectionState,
+                            connectionMode = connectionMode,
+                            isStreaming = isStreaming,
+                            sourceHostName = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Windows PC",
+                            streamFps = streamFps,
+                            streamResolution = videoFormat?.dimensionsLabel ?: resolutionPreference.title,
+                            onSelectMode = { mode -> service?.setConnectionMode(mode) },
+                            onNavigateTab = { currentTab = it },
+                            onOpenFullscreen = { isFullscreenPlayerOpen = true },
+                            onDisconnect = { service?.disconnectSession() },
+                            onRestartDiscovery = { service?.restartActiveMode() }
+                        )
+                    }
+                    NavTab.SESSION -> {
+                        SessionScreen(
+                            connectionState = connectionState,
+                            connectionMode = connectionMode,
+                            rtspState = rtspState,
+                            rtpStats = rtpStats,
+                            videoFormat = videoFormat,
+                            resolutionPreference = resolutionPreference,
+                            scaleMode = scaleMode,
+                            isTouchEnabled = isTouchEnabled,
+                            isAudioEnabled = true,
+                            streamFps = streamFps,
+                            onSelectScaleMode = { scaleMode = it },
+                            onToggleTouch = { isTouchEnabled = !isTouchEnabled },
+                            onOpenFullscreen = { isFullscreenPlayerOpen = true },
+                            onDisconnect = { service?.disconnectSession() },
+                            onNavigateTab = { currentTab = it }
+                        )
+                    }
+                    NavTab.MIRROR -> {
+                        MirrorScreen(
+                            connectionState = connectionState,
+                            videoFormat = videoFormat,
+                            scaleMode = scaleMode,
+                            streamFps = streamFps,
+                            onAttachSurface = { surface -> service?.attachSurface(surface) },
+                            onDetachSurface = { service?.detachSurface() },
+                            onSelectScaleMode = { scaleMode = it },
+                            onOpenFullscreen = { isFullscreenPlayerOpen = true },
+                            onDisconnect = { service?.disconnectSession() },
+                            onNavigateTab = { currentTab = it }
+                        )
+                    }
+                    NavTab.DIAGNOSTICS -> {
+                        DeveloperScreen(
+                            connectionState = connectionState,
+                            connectionMode = connectionMode,
+                            rtspState = rtspState,
+                            rtpStats = rtpStats,
+                            videoFormat = videoFormat,
+                            miceDiscoveryState = miceDiscoveryState,
+                            miceServerState = miceServerState,
+                            eventLogs = eventLogs,
+                            onClearLogs = { service?.clearLogs() },
+                            onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }
+                        )
+                    }
+                    NavTab.SETTINGS -> {
+                        SettingsScreen(
+                            connectionMode = connectionMode,
+                            resolutionPreference = resolutionPreference,
+                            scaleMode = scaleMode,
+                            isDeveloperModeEnabled = true,
+                            onSelectResolution = { res -> service?.setResolutionPreference(res) },
+                            onSelectScaleMode = { scaleMode = it },
+                            onOpenDeveloperScreen = { currentTab = NavTab.DIAGNOSTICS },
+                            onClearLogs = { service?.clearLogs() }
+                        )
+                    }
                 }
             }
         }
