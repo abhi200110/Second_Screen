@@ -203,17 +203,28 @@ class UibcManager(
                     updateState()
                     log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
 
-                    // Immediately transmit Windows Touchscreen HID Report Descriptor over HIDC (Usage = 0x01)
+                    // Immediately transmit Windows Touchscreen and Pen Digitizer HID Report Descriptors over HIDC (Usage = 0x01)
                     // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
                     try {
-                        val descPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                        // 1. MultiTouch Touchscreen Report Descriptor (Report ID 1)
+                        val touchDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
                             inputPath = HidInputPath.USB.value,
                             hidType = HidType.MULTI_TOUCH.value,
                             descriptor = UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR
                         )
-                        outStream.write(descPacket)
+                        outStream.write(touchDescPacket)
                         outStream.flush()
                         log(">>> Dispatched HIDC Touchscreen Report Descriptor (${UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size} bytes, Usage=0x01, Type=MultiTouch) to Windows VHF!")
+
+                        // 2. Microsoft Pen Digitizer Report Descriptor (Report ID 2)
+                        val penDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                            inputPath = HidInputPath.USB.value,
+                            hidType = HidType.SINGLE_TOUCH.value,
+                            descriptor = UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR
+                        )
+                        outStream.write(penDescPacket)
+                        outStream.flush()
+                        log(">>> Dispatched HIDC Pen Digitizer Report Descriptor (${UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR.size} bytes, Usage=0x01, Type=SingleTouch) to Windows VHF!")
                     } catch (e: Exception) {
                         log("Notice: Error sending HID descriptor: ${e.message}")
                     }
@@ -351,6 +362,7 @@ class UibcManager(
                 val toolType = if (primary.isStylus) "Stylus" else "Touch"
                 val state = if (isDown) "DOWN" else "UP"
                 _lastEventInfo.value = "$state $toolType (${primary.x}, ${primary.y})"
+                Log.d(TAG, "UIBC touch event sent: $_lastEventInfo.value")
                 updateState()
             }
         } catch (e: Exception) {
