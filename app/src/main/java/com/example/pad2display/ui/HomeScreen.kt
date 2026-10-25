@@ -1,5 +1,6 @@
 package com.example.pad2display.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,15 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,15 +52,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pad2display.R
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.MirrorConnectionMode
-import com.example.pad2display.ui.components.SectionHeader
-import com.example.pad2display.ui.components.StatusBadge
-import com.example.pad2display.ui.components.VisilyCard
+import com.example.pad2display.ui.components.LovableBadge
+import com.example.pad2display.ui.components.LovableLabel
+import com.example.pad2display.ui.components.LovablePanel
+import com.example.pad2display.ui.components.LovableSegmentedControl
+import com.example.pad2display.ui.components.LovableStatusDot
 
+/**
+ * Overview Screen matching the Lovable UI Design System (pixel-perfect-session-bridge).
+ */
 @Composable
 fun HomeScreen(
     connectionState: ConnectionState,
@@ -64,6 +80,7 @@ fun HomeScreen(
     streamFps: Int,
     streamResolution: String,
     onSelectMode: (MirrorConnectionMode) -> Unit,
+    onNavigateTab: (NavTab) -> Unit,
     onOpenFullscreen: () -> Unit,
     onDisconnect: () -> Unit,
     onRestartDiscovery: () -> Unit,
@@ -71,420 +88,707 @@ fun HomeScreen(
 ) {
     var showGuideDialog by remember { mutableStateOf(false) }
 
+    val isBusy = connectionState == ConnectionState.DISCOVERING ||
+            connectionState == ConnectionState.CONNECTING ||
+            connectionState == ConnectionState.NEGOTIATING
+
+    val stages = listOf(
+        Pair("01", "Discovering"),
+        Pair("02", "Connecting"),
+        Pair("03", "Negotiating"),
+        Pair("04", "Streaming")
+    )
+
+    val currentStageIndex = when (connectionState) {
+        ConnectionState.DISCOVERING -> 0
+        ConnectionState.CONNECTING -> 1
+        ConnectionState.NEGOTIATING -> 2
+        ConnectionState.STREAMING -> 3
+        else -> -1
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        // If actively streaming, show the Live Session Banner first
-        if (isStreaming) {
-            VisilyCard(
-                borderColor = Color(0xFF10B981).copy(alpha = 0.5f),
-                backgroundColor = Color(0xFF064E3B).copy(alpha = 0.3f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp)
+        // Top Breadcrumb & Link Band Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Your workspace",
+                    color = LovableTheme.colors.foreground,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = " / ",
+                    color = LovableTheme.colors.muted,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = "Overview",
+                    color = LovableTheme.colors.muted,
+                    fontSize = 12.sp
+                )
+            }
+
+            Surface(
+                color = LovableTheme.colors.panel2,
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LovableTheme.colors.line)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        StatusBadge(
-                            text = "LIVE STREAMING",
-                            dotColor = Color(0xFF10B981),
-                            containerColor = Color(0xFF10B981).copy(alpha = 0.15f)
-                        )
-                        Text(
-                            text = "$streamResolution • ${streamFps} FPS",
-                            color = Color(0xFF10B981),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "Connected to $sourceHostName",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Radio,
+                        contentDescription = null,
+                        tint = LovableTheme.colors.accent,
+                        modifier = Modifier.size(13.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Windows screen is actively mirroring to this tablet.",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp
+                        text = if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "WLAN · 5 GHz" else "Direct · P2P",
+                        color = LovableTheme.colors.muted,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium
                     )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenFullscreen,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open Fullscreen", fontSize = 13.sp)
-                        }
-
-                        Button(
-                            onClick = onDisconnect,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Disconnect", fontSize = 13.sp)
-                        }
-                    }
                 }
             }
         }
 
-        // Hero Card: "Mirror your screen to this device" (Page 1 in PDF)
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-            color = Color.Transparent
+        // Hero Banner Section
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(24.dp))
         ) {
+            // Background Image
+            Image(
+                painter = painterResource(id = R.drawable.workspace_display),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Multi-stop Gradient Overlay for Rich Contrast
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF2563EB), Color(0xFF1D4ED8), Color(0xFF0F172A))
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Black.copy(alpha = 0.65f),
+                                Color.Black.copy(alpha = 0.88f)
+                            )
                         )
                     )
-                    .padding(20.dp)
+            )
+
+            // Resolution Tag on Top Right
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
             ) {
-                Column {
-                    StatusBadge(
-                        text = if (connectionState == ConnectionState.STREAMING) "MIRRORING ACTIVE" else "READY FOR CONNECTION",
-                        dotColor = Color(0xFF67E8F9),
-                        containerColor = Color.Black.copy(alpha = 0.2f),
-                        borderColor = Color(0xFF67E8F9).copy(alpha = 0.4f)
+                Surface(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(20.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Fullscreen,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "2736 × 1824 / Wireless display",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            // Hero Text Content
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(24.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 16.dp, height = 1.dp)
+                            .background(Color.White.copy(alpha = 0.7f))
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "WIRELESS DISPLAY RECEIVER",
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "SecondScreen",
+                        color = Color.White,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    )
+                    Text(
+                        text = ".",
+                        color = LovableTheme.colors.primary,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "More room for what's next — your PC, full size, on your tablet.",
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    modifier = Modifier.fillMaxWidth(0.85f)
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (isStreaming) {
+                                onNavigateTab(NavTab.SESSION)
+                            } else {
+                                showGuideDialog = true
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LovableTheme.colors.primary,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(46.dp)
+                    ) {
+                        Text(
+                            text = if (isStreaming) "Open session" else if (isBusy) "Connecting…" else "Connect to PC",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Default.ArrowOutward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "OnePlus Pad 2 · Ready to receive",
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // Connection Status & 4-Stage Stepper (Row on tablet landscape, column on phone)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Panel 1: Live Receiver Status & Mode Switcher
+            LovablePanel(
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(LovableTheme.colors.accent.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Wifi,
+                                contentDescription = null,
+                                tint = LovableTheme.colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LovableStatusDot(live = isStreaming, small = true)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isStreaming) sourceHostName else "OnePlus Pad 2",
+                                    color = LovableTheme.colors.foreground,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = if (isStreaming) "Your wireless display is connected" else "Available for Windows Win + K casting",
+                                color = LovableTheme.colors.muted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text(
-                        text = "Mirror your screen to\nthis device",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 28.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "Open Cast settings on your Windows PC (Win + K) and select OnePlus Pad 2.",
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Button(
-                        onClick = { showGuideDialog = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF0F172A)
+                    // Connection Mode Selector
+                    LovableSegmentedControl(
+                        options = listOf(
+                            MirrorConnectionMode.INFRASTRUCTURE_MICE,
+                            MirrorConnectionMode.DIRECT_P2P
                         ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("Connection Guide", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Connection Mode Selector (MICE vs P2P)
-        SectionHeader(title = "Connection Mode")
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Wi-Fi Router Mode (MS-MICE)
-            val isMice = connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE
-            VisilyCard(
-                borderColor = if (isMice) Color(0xFF2563EB) else Color(0xFF2B3548),
-                backgroundColor = if (isMice) Color(0xFF1E293B) else Color(0xFF1D2433),
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onSelectMode(MirrorConnectionMode.INFRASTRUCTURE_MICE) }
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Icon(
-                            Icons.Default.Wifi,
-                            contentDescription = null,
-                            tint = if (isMice) Color(0xFF60A5FA) else Color(0xFF94A3B8),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        if (isMice) {
-                            StatusBadge(text = "ACTIVE", dotColor = Color(0xFF10B981))
+                        selectedOption = connectionMode,
+                        onOptionSelected = onSelectMode,
+                        labelProvider = { mode ->
+                            if (mode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "Wi-Fi Router (MICE)" else "Direct P2P"
                         }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Wi-Fi Router",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Full LAN speed & Internet stays active",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp
                     )
                 }
             }
 
-            // Direct P2P Mode (Wi-Fi Direct)
-            val isP2p = connectionMode == MirrorConnectionMode.DIRECT_P2P
-            VisilyCard(
-                borderColor = if (isP2p) Color(0xFF2563EB) else Color(0xFF2B3548),
-                backgroundColor = if (isP2p) Color(0xFF1E293B) else Color(0xFF1D2433),
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onSelectMode(MirrorConnectionMode.DIRECT_P2P) }
+            // Panel 2: 4-Stage Connection Lifecycle Stepper
+            LovablePanel(
+                modifier = Modifier.weight(1.2f)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Icon(
-                            Icons.Default.WifiTethering,
-                            contentDescription = null,
-                            tint = if (isP2p) Color(0xFF60A5FA) else Color(0xFF94A3B8),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        if (isP2p) {
-                            StatusBadge(text = "ACTIVE", dotColor = Color(0xFF10B981))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Direct P2P",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Direct peer-to-peer (No router needed)",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Shortcuts Row
-        SectionHeader(title = "Shortcuts")
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            VisilyCard(
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF2563EB).copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.TouchApp, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text("Touch / Pen", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("UIBC inputback", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                    }
-                }
-            }
-
-            VisilyCard(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onRestartDiscovery() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF10B981).copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text("Refresh", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Re-scan beacons", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Recent PCs / Host Section
-        SectionHeader(title = "Recent PCs", subtitle = "DEVICES PREVIOUSLY CONNECTED TO")
-
-        VisilyCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF334155)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(Icons.Default.Computer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = sourceHostName.ifEmpty { "Windows PC" },
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        StatusBadge(
-                            text = if (isStreaming) "CONNECTED" else "READY",
-                            dotColor = Color(0xFF10B981)
-                        )
-                    }
-                    Text(
-                        text = if (isStreaming) "Active Miracast stream ($streamResolution)" else "Cast ready • Press Win + K to connect",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp
-                    )
-                }
-
-                if (isStreaming) {
-                    Button(
-                        onClick = onOpenFullscreen,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                        shape = RoundedCornerShape(6.dp)
+                    LovableLabel(text = "Connection Lifecycle")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("View", fontSize = 12.sp)
+                        stages.forEachIndexed { index, stage ->
+                            val isCompleted = isStreaming || currentStageIndex > index
+                            val isCurrent = currentStageIndex == index
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f, fill = false)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isCompleted -> LovableTheme.colors.accent
+                                                isCurrent -> LovableTheme.colors.primary
+                                                else -> LovableTheme.colors.panel2
+                                            }
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isCompleted || isCurrent) Color.Transparent else LovableTheme.colors.line,
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isCompleted) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = stage.first,
+                                            color = if (isCurrent) Color.White else LovableTheme.colors.muted,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(6.dp))
+
+                                Text(
+                                    text = stage.second,
+                                    color = if (isCompleted || isCurrent) LovableTheme.colors.foreground else LovableTheme.colors.muted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                )
+
+                                if (index < 3) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(16.dp)
+                                            .height(1.dp)
+                                            .padding(horizontal = 4.dp)
+                                            .background(LovableTheme.colors.line)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        // Hint Banner at bottom
-        VisilyCard(
-            borderColor = Color(0xFF334155),
-            backgroundColor = Color(0xFF161C27)
+        // Recent Connections Section
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Info,
-                    contentDescription = null,
-                    tint = Color(0xFF60A5FA),
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Ensure both devices are on the same Wi-Fi network for the best streaming performance and lowest latency.",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp
+                    text = "Recent connections",
+                    color = LovableTheme.colors.foreground,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "03",
+                    color = LovableTheme.colors.muted,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium
                 )
             }
+            Text(
+                text = "Your devices",
+                color = LovableTheme.colors.muted,
+                fontSize = 11.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 3 Recent PC Cards
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            RecentDeviceCard(
+                name = "Studio Desktop",
+                status = "Available",
+                resolution = "2736×1824",
+                icon = Icons.Default.Monitor,
+                isOnline = true,
+                onClick = { showGuideDialog = true },
+                modifier = Modifier.weight(1f)
+            )
+            RecentDeviceCard(
+                name = "Workstation 04",
+                status = "1h ago",
+                resolution = "1920×1080",
+                icon = Icons.Default.Monitor,
+                isOnline = false,
+                onClick = { showGuideDialog = true },
+                modifier = Modifier.weight(1f)
+            )
+            RecentDeviceCard(
+                name = "Lab Notebook",
+                status = "3d ago",
+                resolution = "2560×1440",
+                icon = Icons.Default.Laptop,
+                isOnline = false,
+                onClick = { showGuideDialog = true },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // "On the horizon" Roadmap Section
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "On the horizon",
+                    color = LovableTheme.colors.foreground,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.ArrowForward,
+                    contentDescription = null,
+                    tint = LovableTheme.colors.muted,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = "WHAT'S NEXT",
+                color = LovableTheme.colors.muted,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 4 Roadmap Cards Grid
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            RoadmapCard(
+                icon = Icons.Default.VolumeUp,
+                title = "Audio passthrough",
+                body = "Sound that follows your screen.",
+                tag = "Coming soon",
+                modifier = Modifier.weight(1f)
+            )
+            RoadmapCard(
+                icon = Icons.Default.TouchApp,
+                title = "Touch & stylus",
+                body = "A more hands-on workspace.",
+                tag = "Active / Beta",
+                modifier = Modifier.weight(1f)
+            )
+            RoadmapCard(
+                icon = Icons.Default.Refresh,
+                title = "Auto-reconnect",
+                body = "Pick up where you left off.",
+                tag = "Coming soon",
+                modifier = Modifier.weight(1f)
+            )
+            RoadmapCard(
+                icon = Icons.Default.Smartphone,
+                title = "Background streaming",
+                body = "Keep your connection moving.",
+                tag = "Active",
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 
+    // Connect Guide Modal Dialog
     if (showGuideDialog) {
         AlertDialog(
             onDismissRequest = { showGuideDialog = false },
-            title = { Text("How to Connect from Windows", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    text = "How to Connect from Windows",
+                    fontWeight = FontWeight.Bold,
+                    color = LovableTheme.colors.foreground
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1. On your Windows PC, press Win + K on the keyboard.", color = Color(0xFFF8FAFC), fontSize = 13.sp)
-                    Text("2. Click 'OnePlus Pad 2' in the Cast flyout list.", color = Color(0xFFF8FAFC), fontSize = 13.sp)
-                    Text("3. Crucial: Check the box 'Allow mouse, keyboard, touch, and pen input' to enable touchscreen control.", color = Color(0xFF60A5FA), fontSize = 13.sp)
-                    Text("4. Your Windows screen will appear on this tablet instantly!", color = Color(0xFF10B981), fontSize = 13.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "1. On your Windows PC, press Win + K (Cast / Project).",
+                        fontSize = 13.sp,
+                        color = LovableTheme.colors.foreground
+                    )
+                    Text(
+                        text = "2. Select 'OnePlus Pad 2' from the wireless display list.",
+                        fontSize = 13.sp,
+                        color = LovableTheme.colors.foreground
+                    )
+                    Text(
+                        text = "3. Check 'Allow mouse, keyboard, touch, and pen input' for multi-touch control.",
+                        fontSize = 13.sp,
+                        color = LovableTheme.colors.foreground
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showGuideDialog = false }) {
-                    Text("Got it")
+                Button(
+                    onClick = {
+                        onRestartDiscovery()
+                        showGuideDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary)
+                ) {
+                    Text("Refresh Discovery", color = Color.White)
                 }
-            }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGuideDialog = false }) {
+                    Text("Close", color = LovableTheme.colors.muted)
+                }
+            },
+            containerColor = LovableTheme.colors.panel
         )
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(
-    name = "Home Screen - Tablet Preview",
-    showBackground = true,
-    widthDp = 1000,
-    heightDp = 700
-)
 @Composable
-private fun HomeScreenPreview() {
-    SecondScreenTheme {
-        HomeScreen(
-            connectionState = ConnectionState.DISCOVERING,
-            connectionMode = MirrorConnectionMode.INFRASTRUCTURE_MICE,
-            isStreaming = false,
-            sourceHostName = "DESKTOP-WIN11",
-            streamFps = 60,
-            streamResolution = "2736×1824",
-            onSelectMode = {},
-            onOpenFullscreen = {},
-            onDisconnect = {},
-            onRestartDiscovery = {}
-        )
+private fun RecentDeviceCard(
+    name: String,
+    status: String,
+    resolution: String,
+    icon: ImageVector,
+    isOnline: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LovablePanel(
+        modifier = modifier.clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LovableTheme.colors.panel2),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = LovableTheme.colors.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    color = LovableTheme.colors.foreground,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(if (isOnline) LovableTheme.colors.accent else LovableTheme.colors.line)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "$status · $resolution",
+                        color = LovableTheme.colors.muted,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = Icons.Default.ArrowOutward,
+                contentDescription = null,
+                tint = LovableTheme.colors.muted,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoadmapCard(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    tag: String,
+    modifier: Modifier = Modifier
+) {
+    LovablePanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LovableTheme.colors.panel2),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = LovableTheme.colors.primary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+
+                LovableBadge(text = tag)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = title,
+                color = LovableTheme.colors.foreground,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = body,
+                color = LovableTheme.colors.muted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+        }
     }
 }
