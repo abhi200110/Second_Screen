@@ -129,6 +129,10 @@ class SecondScreenService : Service() {
         get() = audioPlayer.audioCodecInfo
     val audioPacketsReceived: StateFlow<Long>
         get() = audioPlayer.audioPacketsReceived
+    val activeVideoCodec: StateFlow<com.example.pad2display.media.VideoCodecType>
+        get() = videoDecoder.activeCodecType
+    val activeDecoderName: StateFlow<String>
+        get() = videoDecoder.decoderName
 
     fun setAudioMuted(muted: Boolean) {
         audioPlayer.setMuted(muted)
@@ -246,7 +250,13 @@ class SecondScreenService : Service() {
             onAudioAccessUnit = { data, length, ptsUs, isAac ->
                 audioPlayer.feedAudioData(data, length, ptsUs, isAac)
             }
-        )
+        ).apply {
+            onVideoCodecChanged = { isHevc ->
+                val targetCodec = if (isHevc) com.example.pad2display.media.VideoCodecType.HEVC else com.example.pad2display.media.VideoCodecType.AVC
+                addLog("PMT signaled video stream: ${targetCodec.displayName}")
+                videoDecoder.setCodecType(targetCodec)
+            }
+        }
 
         // RTP Media Receiver (UDP port 19000)
         rtpReceiver = RtpReceiver(port = DEFAULT_RTP_PORT) { logMsg ->
@@ -310,6 +320,11 @@ class SecondScreenService : Service() {
             }
             onUibcDisabled = {
                 uibcManager.onDisabled()
+            }
+            onVideoCodecSelected = { isHevc ->
+                val targetCodec = if (isHevc) com.example.pad2display.media.VideoCodecType.HEVC else com.example.pad2display.media.VideoCodecType.AVC
+                addLog("RTSP signaled video codec: ${targetCodec.displayName}")
+                videoDecoder.setCodecType(targetCodec)
             }
         }
 

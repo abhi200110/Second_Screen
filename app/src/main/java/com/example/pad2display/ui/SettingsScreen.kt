@@ -116,7 +116,7 @@ fun SettingsScreen(
                     DeviceInfoRow(label = "Receiver name", value = "OnePlus Pad 2")
                     DeviceInfoRow(label = "Display panel", value = "11.61″ · 3000 × 2120 @ 144Hz")
                     DeviceInfoRow(label = "Processor", value = "Snapdragon 8 Gen 3")
-                    DeviceInfoRow(label = "Hardware Decoder", value = "c2.qti.avc.decoder")
+                    DeviceInfoRow(label = "Hardware Decoder", value = "c2.qti.avc / c2.qti.hevc (Qualcomm)")
                 }
             }
         }

@@ -72,6 +72,8 @@ fun DeveloperScreen(
     audioPacketsReceived: Long = 0L,
     isAudioMuted: Boolean = false,
     audioVolume: Float = 1.0f,
+    activeDecoderName: String = "c2.qti.avc.decoder",
+    activeVideoCodec: String = "H.264 / AVC",
     streamFps: Int = 60,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
@@ -224,7 +226,8 @@ fun DeveloperScreen(
                         title = "HARDWARE DECODER",
                         modifier = Modifier.weight(1f)
                     ) {
-                        LovableReadout("Codec Component", "c2.qti.avc.decoder")
+                        LovableReadout("Codec Component", activeDecoderName)
+                        LovableReadout("Video Standard", activeVideoCodec)
                         LovableReadout("Decoded Video", videoFormat?.dimensionsLabel ?: if (isStreaming) "Negotiating..." else "Idle")
                         LovableReadout("Aspect Ratio", videoFormat?.ratioLabel ?: "—")
                         LovableReadout("Rendering FPS", if (isStreaming) "$streamFps FPS" else "0 FPS")

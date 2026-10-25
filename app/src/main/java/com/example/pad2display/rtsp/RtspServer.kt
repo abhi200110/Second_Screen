@@ -78,6 +78,11 @@ class RtspServer(
     var onUibcDisabled: (() -> Unit)? = null
 
     /**
+     * Video codec callback triggered when Source selects H.264 (false) or H.265/HEVC (true).
+     */
+    var onVideoCodecSelected: ((isHevc: Boolean) -> Unit)? = null
+
+    /**
      * Request an immediate IDR Keyframe from Windows Source (wfd_idr_request).
      * Commands Windows NVENC/QuickSync/AMF hardware encoder to generate a fresh I-frame
      * with parameter sets (SPS/PPS) to instantly recover video decoding without delay.
@@ -610,6 +615,13 @@ class RtspServer(
 
             // Stage 6 / M4 & M5 or M14: Windows sets format, triggers SETUP, or configures UIBC
             "SET_PARAMETER" -> {
+                // Video codec selection signaled by Source
+                if (body.contains("microsoft_video_codecs", ignoreCase = true)) {
+                    val isHevc = body.contains("01")
+                    log(">>> Windows Source signaled video codec selection via SET_PARAMETER: isHevc=$isHevc")
+                    onVideoCodecSelected?.invoke(isHevc)
+                }
+
                 // Stage 6 / M4 or M14: User Input Back Channel (UIBC) negotiation
                 if (body.contains("wfd_uibc", ignoreCase = true)) {
                     log(">>> Received UIBC parameter in SET_PARAMETER:\n${body.trim()}")
@@ -817,6 +829,8 @@ class RtspServer(
             if (requestBody.contains("microsoft", ignoreCase = true)) {
                 append("microsoft_format_change_capability: supported\r\n")
                 append("microsoft_diagnostics_capability: none\r\n")
+                // MS-WFDPE 2.2.2.1: Codec 01 = HEVC, mask 00000003 = Main & Main 10 profile
+                append("microsoft_video_codecs: 01 00000003\r\n")
                 if (requestBody.contains("microsoft_video_formats", ignoreCase = true)) {
                     append("microsoft_video_formats: 0000001fffff\r\n")
                 }

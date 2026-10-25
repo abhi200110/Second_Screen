@@ -5,8 +5,8 @@ import java.io.ByteArrayOutputStream
 
 /**
  * High-performance lightweight MPEG-TS demuxer for Wi-Fi Display (Miracast / WFD).
- * Extracts H.264 (AVC) elementary stream NAL units and AAC/LPCM audio frames
- * from MPEG-2 Transport Stream packets.
+ * Extracts H.264 (AVC) and H.265 (HEVC) elementary stream NAL units,
+ * as well as AAC/LPCM audio frames from MPEG-2 Transport Stream packets.
  */
 class TsDemuxer(
     private val onVideoAccessUnit: (data: ByteArray, length: Int, ptsUs: Long) -> Unit,
@@ -16,6 +16,7 @@ class TsDemuxer(
         onVideoAccessUnit,
         { _, _, _, _ -> }
     )
+
     var videoPid: Int = -1
         private set
     var audioPid: Int = -1
@@ -24,6 +25,9 @@ class TsDemuxer(
         private set
     var isAudioAac: Boolean = true
         private set
+    var isVideoHevc: Boolean = false
+        private set
+    var onVideoCodecChanged: ((isHevc: Boolean) -> Unit)? = null
 
     private val videoBuffer = ByteArrayOutputStream(256 * 1024)
     private val audioBuffer = ByteArrayOutputStream(8 * 1024)
@@ -37,6 +41,7 @@ class TsDemuxer(
         audioPid = -1
         pmtPid = -1
         isAudioAac = true
+        isVideoHevc = false
         videoBuffer.reset()
         audioBuffer.reset()
         currentVideoPtsUs = 0
@@ -261,11 +266,22 @@ class TsDemuxer(
             val esInfoLength = ((data[ptr + 3].toInt() and 0x0F) shl 8) or (data[ptr + 4].toInt() and 0xFF)
 
             when (streamType) {
-                // H.264 / AVC video or H.265 / HEVC video
-                0x1B, 0x24 -> {
-                    if (videoPid != elementaryPid) {
+                // H.264 / AVC video
+                0x1B -> {
+                    if (videoPid != elementaryPid || isVideoHevc) {
                         videoPid = elementaryPid
-                        Log.i("TsDemuxer", "PMT: Identified Video PID 0x${elementaryPid.toString(16).uppercase()} (Stream Type: 0x${streamType.toString(16).uppercase()})")
+                        isVideoHevc = false
+                        Log.i("TsDemuxer", "PMT: Identified H.264/AVC Video PID 0x${elementaryPid.toString(16).uppercase()}")
+                        onVideoCodecChanged?.invoke(false)
+                    }
+                }
+                // H.265 / HEVC video
+                0x24 -> {
+                    if (videoPid != elementaryPid || !isVideoHevc) {
+                        videoPid = elementaryPid
+                        isVideoHevc = true
+                        Log.i("TsDemuxer", "PMT: Identified H.265/HEVC Video PID 0x${elementaryPid.toString(16).uppercase()}")
+                        onVideoCodecChanged?.invoke(true)
                     }
                 }
                 // AAC Audio (ADTS / LATM)
