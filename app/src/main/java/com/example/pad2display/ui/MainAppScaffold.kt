@@ -58,6 +58,10 @@ fun MainAppScaffold(
     val eventLogs = service?.eventLogs?.collectAsState()?.value ?: emptyList()
     val uibcState = service?.uibcManager?.state?.collectAsState()?.value ?: com.example.pad2display.uibc.UibcState()
     val streamFps = service?.renderFps?.collectAsState()?.value ?: 60
+    val isAudioMuted = service?.isAudioMuted?.collectAsState()?.value ?: false
+    val audioVolume = service?.audioVolume?.collectAsState()?.value ?: 1.0f
+    val audioCodecInfo = service?.audioCodecInfo?.collectAsState()?.value ?: "Inactive"
+    val audioPacketsReceived = service?.audioPacketsReceived?.collectAsState()?.value ?: 0L
 
     val isStreaming = connectionState == ConnectionState.STREAMING
 
@@ -81,6 +85,8 @@ fun MainAppScaffold(
             selectedResolution = resolutionPreference,
             uibcManager = service?.uibcManager,
             isTouchEnabled = isTouchEnabled,
+            isAudioMuted = isAudioMuted,
+            onToggleAudioMute = { service?.setAudioMuted(!isAudioMuted) },
             scaleMode = scaleMode,
             streamFps = streamFps,
             onSelectScaleMode = { scaleMode = it },
@@ -182,7 +188,12 @@ fun MainAppScaffold(
                             resolutionPreference = resolutionPreference,
                             scaleMode = scaleMode,
                             isTouchEnabled = isTouchEnabled,
-                            isAudioEnabled = true,
+                            isAudioEnabled = !isAudioMuted,
+                            isAudioMuted = isAudioMuted,
+                            audioCodecInfo = audioCodecInfo,
+                            audioVolume = audioVolume,
+                            onToggleAudioMute = { service?.setAudioMuted(it) },
+                            onSetAudioVolume = { service?.setAudioVolume(it) },
                             streamFps = streamFps,
                             onSelectScaleMode = { scaleMode = it },
                             onToggleTouch = { isTouchEnabled = !isTouchEnabled },
@@ -215,6 +226,10 @@ fun MainAppScaffold(
                             miceDiscoveryState = miceDiscoveryState,
                             miceServerState = miceServerState,
                             uibcState = uibcState,
+                            audioCodecInfo = audioCodecInfo,
+                            audioPacketsReceived = audioPacketsReceived,
+                            isAudioMuted = isAudioMuted,
+                            audioVolume = audioVolume,
                             streamFps = streamFps,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },

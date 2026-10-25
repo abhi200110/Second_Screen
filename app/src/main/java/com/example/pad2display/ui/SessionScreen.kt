@@ -69,6 +69,11 @@ fun SessionScreen(
     scaleMode: DisplayScaleMode,
     isTouchEnabled: Boolean,
     isAudioEnabled: Boolean,
+    isAudioMuted: Boolean = false,
+    audioCodecInfo: String = "Inactive",
+    audioVolume: Float = 1.0f,
+    onToggleAudioMute: (Boolean) -> Unit = {},
+    onSetAudioVolume: (Float) -> Unit = {},
     streamFps: Int = 60,
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
     onToggleTouch: () -> Unit = {},
@@ -261,13 +266,19 @@ fun SessionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         LovableLabel(text = "Audio Routing")
-                        LovableBadge(text = "Speaker playback soon")
+                        LovableBadge(text = if (isStreaming) audioCodecInfo else "Speaker Playback (Ready)")
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf("Passthrough", "Mute", "Local"),
-                        selectedOption = selectedAudioMode,
-                        onOptionSelected = { selectedAudioMode = it }
+                        options = listOf("Speaker", "Mute", "Passthrough"),
+                        selectedOption = if (isAudioMuted) "Mute" else selectedAudioMode,
+                        onOptionSelected = { mode ->
+                            selectedAudioMode = mode
+                            when (mode) {
+                                "Mute" -> onToggleAudioMute(true)
+                                else -> onToggleAudioMute(false)
+                            }
+                        }
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))

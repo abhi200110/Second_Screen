@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -82,6 +84,8 @@ fun FullscreenPlayerScreen(
     selectedResolution: ResolutionPreference,
     uibcManager: UibcManager?,
     isTouchEnabled: Boolean,
+    isAudioMuted: Boolean = false,
+    onToggleAudioMute: () -> Unit = {},
     scaleMode: DisplayScaleMode,
     streamFps: Int = 60,
     onSelectScaleMode: (DisplayScaleMode) -> Unit,
@@ -417,6 +421,36 @@ fun FullscreenPlayerScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                        }
+                    }
+
+                    // Audio Mute/Unmute Quick Toggle
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (!isAudioMuted) VisilySuccess.copy(alpha = 0.2f) else VisilyCardBg,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (!isAudioMuted) VisilySuccess.copy(alpha = 0.5f) else VisilyCardBorder
+                        ),
+                        modifier = Modifier.clickable { onToggleAudioMute() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (!isAudioMuted) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                contentDescription = null,
+                                tint = if (!isAudioMuted) VisilySuccess else VisilyTextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (!isAudioMuted) "Audio On" else "Muted",
+                                color = if (!isAudioMuted) Color.White else VisilyTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
 

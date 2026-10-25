@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.pad2display.MainActivity
 import com.example.pad2display.R
+import com.example.pad2display.media.AudioPlayer
 import com.example.pad2display.media.DEFAULT_RTP_PORT
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.RtpReceiver
@@ -72,6 +73,8 @@ class SecondScreenService : Service() {
     // ------------------------------------------------------------------------
     // Pipeline Components
     // ------------------------------------------------------------------------
+    lateinit var audioPlayer: AudioPlayer
+        private set
     lateinit var videoDecoder: VideoDecoder
         private set
     lateinit var tsDemuxer: TsDemuxer
@@ -118,6 +121,22 @@ class SecondScreenService : Service() {
         get() = miceServer.serverState
     val uibcState: StateFlow<com.example.pad2display.uibc.UibcState>
         get() = uibcManager.state
+    val isAudioMuted: StateFlow<Boolean>
+        get() = audioPlayer.isMuted
+    val audioVolume: StateFlow<Float>
+        get() = audioPlayer.volume
+    val audioCodecInfo: StateFlow<String>
+        get() = audioPlayer.audioCodecInfo
+    val audioPacketsReceived: StateFlow<Long>
+        get() = audioPlayer.audioPacketsReceived
+
+    fun setAudioMuted(muted: Boolean) {
+        audioPlayer.setMuted(muted)
+    }
+
+    fun setAudioVolume(volume: Float) {
+        audioPlayer.setVolume(volume)
+    }
 
     private var lastRenderSurface: Surface? = null
     private var lastPacketsReceived = 0L
@@ -189,6 +208,9 @@ class SecondScreenService : Service() {
         try {
             uibcManager.disconnect()
         } catch (_: Exception) {}
+        try {
+            audioPlayer.release()
+        } catch (_: Exception) {}
 
         serviceScope.coroutineContext[Job]?.cancel()
         super.onDestroy()
@@ -213,9 +235,18 @@ class SecondScreenService : Service() {
         }
 
         // MPEG-TS Demuxer
-        tsDemuxer = TsDemuxer { data, length, ptsUs ->
-            videoDecoder.decodeAccessUnit(data, length, ptsUs)
+        audioPlayer = AudioPlayer { logMsg ->
+            addLog(logMsg)
         }
+
+        tsDemuxer = TsDemuxer(
+            onVideoAccessUnit = { data, length, ptsUs ->
+                videoDecoder.decodeAccessUnit(data, length, ptsUs)
+            },
+            onAudioAccessUnit = { data, length, ptsUs, isAac ->
+                audioPlayer.feedAudioData(data, length, ptsUs, isAac)
+            }
+        )
 
         // RTP Media Receiver (UDP port 19000)
         rtpReceiver = RtpReceiver(port = DEFAULT_RTP_PORT) { logMsg ->
@@ -236,6 +267,7 @@ class SecondScreenService : Service() {
                 tsDemuxer.reset()
                 rtpReceiver.expectedSenderIp = remoteIp
                 rtpReceiver.start()
+                audioPlayer.start()
                 _connectionState.value = ConnectionState.STREAMING
                 updateNotification()
 
@@ -250,6 +282,7 @@ class SecondScreenService : Service() {
                 uibcManager.onDisabled()
                 rtpReceiver.expectedSenderIp = null
                 rtpReceiver.stop()
+                audioPlayer.stop()
                 videoDecoder.releaseCodec()
 
                 // Milestone 9.5: Auto-recovery on unexpected stream drop
@@ -457,6 +490,9 @@ class SecondScreenService : Service() {
         addLog("Disconnecting streaming session...")
         try {
             uibcManager.disconnect()
+        } catch (_: Exception) {}
+        try {
+            audioPlayer.stop()
         } catch (_: Exception) {}
         rtspServer.stop()
         rtpReceiver.stop()

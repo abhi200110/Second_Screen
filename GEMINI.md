@@ -636,3 +636,33 @@ sequenceDiagram
   - Both debug and release builds verified clean (`./gradlew.bat assembleDebug assembleRelease`).
   - Successfully deployed to physical OnePlus Pad 2 (`4a0a11c1`) via ADB and verified live via on-device screenshots across both light and dark themes.
   - Merged into `dev` branch per Git workflow rules.
+
+
+### Milestone 11.2: PC Audio Streaming & Low-Latency Playback (Completed)
+- **MPEG-TS Elementary Audio Demuxing (`media/TsDemuxer.kt`)**:
+  - Dual stream PID detection: Auto-discovers both video (`streamId in 0xE0..0xEF`) and audio (`streamId in 0xC0..0xDF` or `0xBD`) PIDs.
+  - Program Association Table (PAT, PID `0x0000`) and Program Map Table (PMT) parsing: Directly inspects elementary stream descriptors:
+    - Stream type `0x0F` / `0x11`: AAC Audio (ADTS / LATM)
+    - Stream type `0x83`: LPCM Audio
+    - Stream type `0x1B` / `0x24`: AVC / HEVC Video
+  - Independent audio frame reassembly buffer and monotonic PTS timestamp synchronization (`onAudioAccessUnit(data, length, ptsUs, isAac)`).
+- **Low-Latency PC Audio Engine (`media/AudioPlayer.kt`)**:
+  - **ADTS Frame Parser (`AdtsHeader`)**:
+    - High-precision bitstream parsing for MPEG-4 AAC-LC ADTS headers (12-bit syncword `0xFFF`, sampling rates 7.35 kHz–96 kHz, mono/stereo/surround channel configurations, frame length bounding).
+    - AudioSpecificConfig (`csd-0`) binary generator for immediate MediaCodec initialization without waiting for decoder discovery delays.
+  - **Hardware AAC Decoding**:
+    - Leverages Android `MediaCodec` (`audio/mp4a-latm` / Qualcomm Hexagon audio DSP) with `KEY_LOW_LATENCY = 1`.
+  - **Wi-Fi Display LPCM Decoding**:
+    - Supports uncompressed 16-bit 48kHz stereo PCM (Wi-Fi Display Spec Section 5.2.2.1) with Big-Endian to Little-Endian sample conversion.
+  - **Low-Latency Rendering (`AudioTrack`)**:
+    - Configured with `PERFORMANCE_MODE_LOW_LATENCY`, `USAGE_MEDIA`, `CONTENT_TYPE_MOVIE`.
+    - Buffer underrun / jitter protection with non-blocking queue (`LinkedBlockingQueue`).
+    - Dynamic volume scaling (`setVolume(0.0f..1.0f)`) and instant mute control (`setMuted(Boolean)`).
+- **Service & UI Integration**:
+  - `SecondScreenService.kt`: Managed audio lifecycle with automatic start on RTSP PLAY, pause on teardown, and release on service destroy.
+  - `SessionScreen.kt`: Audio routing selector (`Speaker`, `Mute`, `Passthrough`) and live audio codec badge.
+  - `FullscreenPlayerScreen.kt`: Floating toolbar quick toggle for `[Audio On]` / `[Muted]` with volume icons.
+  - `DeveloperScreen.kt`: Dedicated **AUDIO SUBSYSTEM (MPEG-TS)** and **AUDIO PIPELINE ARCHITECTURE** diagnostic cards.
+- **Automated Verification & Quality**:
+  - 100% unit tests passing (`./gradlew.bat test`), including new comprehensive audio test suite in [`AudioTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/AudioTest.kt).
+  - Clean debug and release builds verified (`./gradlew.bat assembleDebug assembleRelease`).
