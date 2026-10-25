@@ -553,6 +553,10 @@ sequenceDiagram
   - Added unit tests in `UibcTest.kt`: `testHidcReportDescriptorPacketFraming`, `testHidcTouchReportPacketFraming`, `testHidcMouseReportPacketFraming`, and `testHidcKeyboardReportPacketFraming`.
   - 100% test pass rate across all 25 unit tests (`./gradlew.bat test`).
   - Verified `./gradlew.bat clean test assembleDebug assembleRelease` on `dev` branch with 0 errors.
+- **Lift-Off Contact Count & Stream Cleansing Fix**:
+  - **Lift-off Contact Count Fix**: Set contactCount = 1 in uildHidcTouchReportPacket for both touch down and lift-off reports per Microsoft Touchscreen specification. Previously, contactCount = 0 on lift-off caused Windows\'s HID parser to completely ignore the lift-off event, leaving the touch contact permanently stuck down in Windows memory and preventing subsequent clicks.
+  - **Interference Elimination**: Removed interleaved unregistered Mouse reports and Generic Category 0 reports on the UIBC socket. When Windows negotiates HIDC with generic_cap_list=none, all touch events are delivered cleanly over the virtual Touchscreen device.
+  - **Initial Touch State Cleansing**: Removed preliminary move event on ACTION_DOWN in FullscreenPlayerScreen.kt to allow stationary taps to execute clean Down -> Up transitions.
 
 
 
