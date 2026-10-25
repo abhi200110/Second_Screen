@@ -1,0 +1,180 @@
+package com.example.pad2display.service
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.net.Inet4Address
+import java.net.NetworkInterface
+
+private const val TAG = "NetworkMonitor"
+
+data class NetworkStatus(
+    val isConnected: Boolean = false,
+    val ipAddress: String? = null,
+    val linkDownstreamKbps: Int = 0,
+    val isWifi: Boolean = true,
+    val lastEvent: String = "Standby"
+)
+
+/**
+ * Monitors network interface state and Wi-Fi connectivity for auto-recovery (Milestone 14).
+ *
+ * Implements:
+ * 1. ConnectivityManager.NetworkCallback for instantaneous network loss and restore detection.
+ * 2. Exponential backoff calculation for connection retry pacing.
+ * 3. Dynamic IP resolution for mDNS and RTSP re-binding upon Wi-Fi roaming or reconnection.
+ */
+class NetworkMonitor(
+    private val context: Context,
+    private val onLog: (String) -> Unit = {}
+) {
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val _status = MutableStateFlow(NetworkStatus())
+    val status: StateFlow<NetworkStatus> = _status.asStateFlow()
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var isMonitoring = false
+
+    var onNetworkRestored: ((ipAddress: String?) -> Unit)? = null
+    var onNetworkLost: (() -> Unit)? = null
+
+    fun startMonitoring() {
+        if (isMonitoring || connectivityManager == null) return
+
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val ip = resolveLocalWifiIp()
+                val caps = connectivityManager.getNetworkCapabilities(network)
+                val downstreamKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+
+                log("Wi-Fi network available: IP=${ip ?: "Pending"}, downstream=${downstreamKbps / 1000} Mbps")
+                _status.value = NetworkStatus(
+                    isConnected = true,
+                    ipAddress = ip,
+                    linkDownstreamKbps = downstreamKbps,
+                    isWifi = true,
+                    lastEvent = "Wi-Fi Connected (${ip ?: "Active"})"
+                )
+                onNetworkRestored?.invoke(ip)
+            }
+
+            override fun onLost(network: Network) {
+                log("Wi-Fi network connection lost!")
+                _status.value = _status.value.copy(
+                    isConnected = false,
+                    lastEvent = "Wi-Fi Interface Lost"
+                )
+                onNetworkLost?.invoke()
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val ip = resolveLocalWifiIp()
+                if (ip != null && ip != _status.value.ipAddress) {
+                    log("Network IP address updated: ${_status.value.ipAddress} -> $ip")
+                    _status.value = _status.value.copy(
+                        ipAddress = ip,
+                        lastEvent = "IP Updated ($ip)"
+                    )
+                    onNetworkRestored?.invoke(ip)
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val downstreamKbps = networkCapabilities.linkDownstreamBandwidthKbps
+                if (downstreamKbps != _status.value.linkDownstreamKbps) {
+                    _status.value = _status.value.copy(
+                        linkDownstreamKbps = downstreamKbps
+                    )
+                }
+            }
+        }
+
+        try {
+            connectivityManager.registerNetworkCallback(request, callback)
+            networkCallback = callback
+            isMonitoring = true
+
+            // Initialize current status immediately
+            val initialIp = resolveLocalWifiIp()
+            val hasActiveWifi = connectivityManager.activeNetwork != null
+            _status.value = NetworkStatus(
+                isConnected = hasActiveWifi && initialIp != null,
+                ipAddress = initialIp,
+                isWifi = true,
+                lastEvent = if (initialIp != null) "Initial Wi-Fi ($initialIp)" else "Awaiting Wi-Fi"
+            )
+            log("NetworkMonitor active. Current IP: ${initialIp ?: "None"}")
+        } catch (e: Exception) {
+            log("Failed to register network callback: ${e.message}")
+        }
+    }
+
+    fun stopMonitoring() {
+        if (!isMonitoring || connectivityManager == null) return
+        try {
+            networkCallback?.let { connectivityManager.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
+        networkCallback = null
+        isMonitoring = false
+        log("NetworkMonitor stopped")
+    }
+
+    /**
+     * Resolves the current local IPv4 address associated with the primary Wi-Fi interface (wlan0/p2p0).
+     */
+    fun resolveLocalWifiIp(): String? {
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            for (iface in interfaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.lowercase()
+                if (name.startsWith("wlan") || name.startsWith("p2p") || name.startsWith("wifi") || name.startsWith("eth")) {
+                    for (addr in iface.inetAddresses) {
+                        if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                            return addr.hostAddress
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return null
+    }
+
+    companion object {
+        /**
+         * Computes exponential backoff delay for reconnect attempts.
+         * Paces retries gracefully:
+         * - Attempt 0: 1,000 ms (1s)
+         * - Attempt 1: 2,000 ms (2s)
+         * - Attempt 2: 4,000 ms (4s)
+         * - Attempt 3: 8,000 ms (8s)
+         * - Attempt 4+: 15,000 ms (15s max cap)
+         */
+        fun computeBackoffDelayMs(attempt: Int): Long {
+            val baseDelay = 1000L
+            val shift = attempt.coerceIn(0, 4)
+            val computed = baseDelay * (1L shl shift)
+            return computed.coerceAtMost(15000L)
+        }
+    }
+
+    private fun log(message: String) {
+        Log.i(TAG, message)
+        onLog("[NetworkMonitor] $message")
+    }
+}
+

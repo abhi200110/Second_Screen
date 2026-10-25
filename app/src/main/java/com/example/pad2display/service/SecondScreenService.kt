@@ -133,6 +133,12 @@ class SecondScreenService : Service() {
         get() = videoDecoder.activeCodecType
     val activeDecoderName: StateFlow<String>
         get() = videoDecoder.decoderName
+    lateinit var networkMonitor: NetworkMonitor
+        private set
+    private val _reconnectAttempts = MutableStateFlow(0)
+    val reconnectAttempts: StateFlow<Int> = _reconnectAttempts.asStateFlow()
+    val networkStatus: StateFlow<NetworkStatus>
+        get() = networkMonitor.status
 
     fun setAudioMuted(muted: Boolean) {
         audioPlayer.setMuted(muted)
@@ -215,6 +221,9 @@ class SecondScreenService : Service() {
         try {
             audioPlayer.release()
         } catch (_: Exception) {}
+        try {
+            networkMonitor.stopMonitoring()
+        } catch (_: Exception) {}
 
         serviceScope.coroutineContext[Job]?.cancel()
         super.onDestroy()
@@ -224,6 +233,36 @@ class SecondScreenService : Service() {
     // Pipeline Initialization
     // ------------------------------------------------------------------------
     private fun initPipeline() {
+        // Network resilience & Wi-Fi monitor
+        networkMonitor = NetworkMonitor(this) { logMsg ->
+            addLog(logMsg)
+        }.apply {
+            onNetworkLost = {
+                addLog("Wi-Fi network connection lost! Marking session INTERRUPTED...")
+                if (_connectionState.value == ConnectionState.STREAMING) {
+                    _connectionState.value = ConnectionState.INTERRUPTED
+                    try { uibcManager.disconnect() } catch (_: Exception) {}
+                    try { audioPlayer.stop() } catch (_: Exception) {}
+                    rtspServer.stop()
+                    rtpReceiver.stop()
+                    videoDecoder.releaseCodec()
+                } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
+                    _connectionState.value = ConnectionState.INTERRUPTED
+                }
+                updateNotification()
+            }
+
+            onNetworkRestored = { newIp ->
+                addLog("Wi-Fi restored (${newIp ?: "Active"}). Initiating auto-recovery...")
+                serviceScope.launch {
+                    delay(500)
+                    _reconnectAttempts.value = 0
+                    restartActiveMode()
+                }
+            }
+        }
+        networkMonitor.startMonitoring()
+
         // User Input Back Channel (UIBC) Manager
         uibcManager = UibcManager { logMsg ->
             addLog(logMsg)
@@ -274,6 +313,7 @@ class SecondScreenService : Service() {
             rtpPort = DEFAULT_RTP_PORT,
             onStreamStarted = { remoteIp, port ->
                 addLog(">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port...")
+                _reconnectAttempts.value = 0
                 tsDemuxer.reset()
                 rtpReceiver.expectedSenderIp = remoteIp
                 rtpReceiver.start()
@@ -295,12 +335,15 @@ class SecondScreenService : Service() {
                 audioPlayer.stop()
                 videoDecoder.releaseCodec()
 
-                // Milestone 9.5: Auto-recovery on unexpected stream drop
-                if (_connectionState.value == ConnectionState.STREAMING) {
+                // Milestone 14: Network drop & auto-recovery with exponential backoff
+                if (_connectionState.value == ConnectionState.STREAMING || _connectionState.value == ConnectionState.INTERRUPTED) {
                     _connectionState.value = ConnectionState.INTERRUPTED
-                    addLog("Stream interrupted unexpectedly. Triggering auto-recovery in 1s...")
+                    val attempt = _reconnectAttempts.value
+                    val delayMs = NetworkMonitor.computeBackoffDelayMs(attempt)
+                    _reconnectAttempts.value = attempt + 1
+                    addLog("Stream interrupted unexpectedly. Triggering auto-recovery in ${delayMs / 1000}s (Attempt ${_reconnectAttempts.value})...")
                     serviceScope.launch {
-                        delay(1000)
+                        delay(delayMs)
                         _connectionState.value = ConnectionState.RECONNECTING
                         delay(500)
                         restartActiveMode()
