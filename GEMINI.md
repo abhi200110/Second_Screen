@@ -607,3 +607,32 @@ sequenceDiagram
   - 100% unit tests passing (`./gradlew.bat test`, 25/25 test cases).
   - Clean debug and release builds verified (`./gradlew.bat assembleDebug assembleRelease`).
   - Generated debug APK (`app-debug.apk`, 17.0 MB) and release APK (`app-release.apk`, 11.1 MB).
+
+
+### Milestone 11.1: 100% Real Live Protocol & System Telemetry (Mock Data Elimination) (Completed)
+- **Zero Mock Data Policy**:
+  - Completely purged all synthetic, hardcoded, or simulated placeholder data from the Lovable UI.
+  - All metrics, readouts, device names, and graphs are strictly backed by live Kotlin `StateFlow` primitives from `SecondScreenService`, `RtspEngineState`, `RtpReceiverStats`, `UibcState`, and Android runtime statistics.
+- **Overview Screen Dynamic Source & Setup Guide (`ui/HomeScreen.kt`)**:
+  - Removed fictitious `Studio Desktop`, `Workstation 04`, and `Lab Notebook` mock device cards.
+  - When streaming: Displays the real connected Windows PC hostname/IP, active resolution, live FPS, and connection mode with 1-tap "Open Fullscreen" and "Disconnect" actions.
+  - When idle: Displays an intuitive 3-step Windows Cast quick-start guide:
+    1. `Win + K`: Press `Windows + K` on PC to open the wireless display flyout.
+    2. `Select OnePlus Pad 2`: Click the tablet in the wireless display list.
+    3. `Enable Input`: Tick "Allow mouse, keyboard, touch, and pen" for native touchscreen control.
+  - Replaced dummy future roadmap with real built-in engine capabilities (Hardware H.264 Qualcomm `c2.qti.avc.decoder`, Windows Virtual Digitizer KMDF HIDC, Native 3K 7:5 EDID Synthesis, Dual Mode Engine MS-MICE & P2P).
+- **100% Live Protocol & Performance Telemetry (`ui/DeveloperScreen.kt`)**:
+  - **Connection Subsystem**: Real connection lifecycle state (`DISCOVERING`, `CONNECTING`, `NEGOTIATING`, `STREAMING`), active mode (`MS-MICE` vs `DIRECT_P2P`), remote source IP, mDNS discovery status on port 7250, and WFD beacon status.
+  - **RTSP Control Channel**: Live RTSP server engine state, active RTSP Session ID, bound local port (`TCP/7236`), client connection status, and keep-alive probe counter.
+  - **RTP Media Transport**: UDP port 19000, real packet count from `rtpStats.packetsReceived`, cumulative data ingest in megabytes, live calculated bitrate (Mbps), and payload type (`PT=33 MPEG-TS`).
+  - **Hardware Decoder**: Qualcomm Snapdragon 8 Gen 3 decoder (`c2.qti.avc.decoder`), real decoded video dimensions (e.g., `2736x1824`), dynamic aspect ratio detection, real rendering FPS, and `SurfaceView (Zero Copy)` presentation.
+  - **UIBC Virtual Touchscreen**: Active touch stack status, driver model (`Windows KMDF VhfCreate`), live packet counter (`uibcState.packetsSent`), smart double-click status (`Active 0.0px drift`), and last touch event descriptor.
+  - **Process Memory & Hardware**: Real JVM heap utilization (used, allocated, maximum limit in MB via `Runtime.getRuntime()`) with live proportional progress bar and Snapdragon 8 Gen 3 chipset identification.
+  - **Protocol Event Logs**: Live event stream with timestamps and color-coded severity levels (`INFO`, `WARN`, `ERROR`), with interactive "Request IDR Keyframe" and "Clear Event Logs" controls.
+- **Session Screen Streamlining (`ui/SessionScreen.kt`)**:
+  - Removed dummy "Simulate signal drop" button; integrated real UIBC multi-touch input toggle and background streaming service controls.
+- **Verification & Deployment**:
+  - 100% unit tests passing (`./gradlew.bat test`, 25/25 test cases).
+  - Both debug and release builds verified clean (`./gradlew.bat assembleDebug assembleRelease`).
+  - Successfully deployed to physical OnePlus Pad 2 (`4a0a11c1`) via ADB and verified live via on-device screenshots across both light and dark themes.
+  - Merged into `dev` branch per Git workflow rules.
