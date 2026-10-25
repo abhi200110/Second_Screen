@@ -206,7 +206,8 @@ class UibcManager(
                     // Immediately transmit Windows Touchscreen and Pen Digitizer HID Report Descriptors over HIDC (Usage = 0x01)
                     // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
                     try {
-                        // 1. MultiTouch Touchscreen Report Descriptor (Report ID 1)
+                        // Immediately transmit Windows Touchscreen HID Report Descriptor over HIDC (Usage = 0x01)
+                        // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
                         val touchDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
                             inputPath = HidInputPath.USB.value,
                             hidType = HidType.MULTI_TOUCH.value,
@@ -215,16 +216,6 @@ class UibcManager(
                         outStream.write(touchDescPacket)
                         outStream.flush()
                         log(">>> Dispatched HIDC Touchscreen Report Descriptor (${UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size} bytes, Usage=0x01, Type=MultiTouch) to Windows VHF!")
-
-                        // 2. Microsoft Pen Digitizer Report Descriptor (Report ID 2)
-                        val penDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
-                            inputPath = HidInputPath.USB.value,
-                            hidType = HidType.SINGLE_TOUCH.value,
-                            descriptor = UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR
-                        )
-                        outStream.write(penDescPacket)
-                        outStream.flush()
-                        log(">>> Dispatched HIDC Pen Digitizer Report Descriptor (${UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR.size} bytes, Usage=0x01, Type=SingleTouch) to Windows VHF!")
                     } catch (e: Exception) {
                         log("Notice: Error sending HID descriptor: ${e.message}")
                     }

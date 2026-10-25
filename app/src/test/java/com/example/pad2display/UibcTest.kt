@@ -434,6 +434,10 @@ class UibcTest {
         bbUp.position(10) // Skip header (4) + HIDC message header (5) + reportId (1)
         val upStatus = bbUp.get().toInt() and 0xFF
         assertEquals("Up status must be 0x00 (Tip Switch 0 + In Range 0)", 0x00, upStatus)
+
+        bbUp.position(16)
+        val upCount = bbUp.get().toInt() and 0xFF
+        assertEquals("Up contact count must be 0 on lift-off (all contacts released)", 0, upCount)
     }
 
     @Test

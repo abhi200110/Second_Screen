@@ -526,8 +526,8 @@ object UibcProtocol {
             // Bytes 5-6: Y coordinate (16-bit little endian)
             put((hidY and 0xFF).toByte())
             put(((hidY shr 8) and 0xFF).toByte())
-            // Byte 7: Contact count (always 1 for single-contact report delivery, including lift-off)
-            val contactCount = 1
+            // Byte 7: Contact count (1 when down/touching, 0 on lift-off per USB HID / Windows Digitizer spec)
+            val contactCount = if (isDown) 1 else 0
             put(contactCount.toByte())
 
             if (paddingNeeded > 0) {
