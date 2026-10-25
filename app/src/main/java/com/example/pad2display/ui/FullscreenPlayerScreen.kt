@@ -185,7 +185,7 @@ fun FullscreenPlayerScreen(
                                 return@setOnTouchListener true
                             }
 
-                            if (!isTouchEnabled || uibcManager == null || !uibcState.isConnected) {
+                            if (!isTouchEnabled || uibcManager == null || !uibcManager.isUibcConnected.value) {
                                 if (event.action == MotionEvent.ACTION_UP) {
                                     showControls = !showControls
                                 }
