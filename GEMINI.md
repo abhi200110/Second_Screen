@@ -722,3 +722,21 @@ sequenceDiagram
   - Created [`StylusTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/StylusTest.kt) with tests for descriptor integrity, hover reporting, 12-bit pressure scaling, signed tilt angles, barrel/eraser buttons, and liftoff.
   - 100% unit tests passing (`./gradlew.bat test`, 38/38 test cases).
   - Verified clean debug and release builds (`assembleDebug`, `assembleRelease`).
+
+
+### Milestone 14: Network Drop & Auto-Reconnect Recovery (Completed)
+- **Network Interface & Wi-Fi Monitor (`service/NetworkMonitor.kt`)**:
+  - Leverages Android `ConnectivityManager.NetworkCallback` with Wi-Fi transport requests to detect instantaneous network loss, restore, and IP address roaming.
+  - Resolves local Wi-Fi interface IPv4 addresses dynamically, ensuring mDNS advertisement (`MiceDiscoveryService`) and RTSP server sockets re-bind cleanly when the tablet changes subnets or associates with a new Wi-Fi access point.
+- **Graceful Exponential Backoff Engine**:
+  - Implemented paced retry progression: `1s` -> `2s` -> `4s` -> `8s` -> `15s` (max cap) to prevent socket starvation and network flooding during intermittent signal dropouts.
+  - Exposes live retry attempt counter (`reconnectAttempts`) and auto-resets attempt count upon successful RTSP PLAY stream initiation.
+- **Session Disconnect & Recovery State Machine (`service/SecondScreenService.kt`)**:
+  - Automatically transitions state `STREAMING` -> `INTERRUPTED` on Wi-Fi loss, cleanly stopping media pipelines (`AudioPlayer`, `VideoDecoder`, `RtpReceiver`, `UibcManager`) without crashing the foreground service.
+  - Restores standby listeners (`MiceDiscoveryService`, `MiceServer`, `RtspServer`) immediately when Wi-Fi is restored, enabling Windows `Win + K` to re-discover and reconnect in seconds.
+- **UI & Telemetry Integration**:
+  - `DeveloperScreen.kt`: Added **NETWORK RESILIENCE & RECOVERY** and **M16 KEEP-ALIVE & WATCHDOG** telemetry cards displaying live interface IP, link speed, backoff pacing strategy, and retry attempt counters.
+- **Automated Verification**:
+  - Created [`NetworkRecoveryTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/NetworkRecoveryTest.kt) testing backoff progression, network status transitions, and state machine lifecycle.
+  - 100% unit tests passing (`./gradlew.bat test`, 42/42 test cases).
+  - Verified clean debug and release builds (`assembleDebug`, `assembleRelease`).

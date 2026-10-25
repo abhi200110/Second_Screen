@@ -64,6 +64,8 @@ fun MainAppScaffold(
     val audioPacketsReceived = service?.audioPacketsReceived?.collectAsState()?.value ?: 0L
     val activeVideoCodec = service?.activeVideoCodec?.collectAsState()?.value?.displayName ?: "H.264 / AVC"
     val activeDecoderName = service?.activeDecoderName?.collectAsState()?.value ?: "c2.qti.avc.decoder"
+    val networkStatus = service?.networkStatus?.collectAsState()?.value
+    val reconnectAttempts = service?.reconnectAttempts?.collectAsState()?.value ?: 0
 
     val isStreaming = connectionState == ConnectionState.STREAMING
 
@@ -234,6 +236,9 @@ fun MainAppScaffold(
                             audioVolume = audioVolume,
                             activeDecoderName = activeDecoderName,
                             activeVideoCodec = activeVideoCodec,
+                            networkIp = networkStatus?.ipAddress,
+                            networkLinkSpeed = networkStatus?.linkDownstreamKbps ?: 0,
+                            reconnectAttempts = reconnectAttempts,
                             streamFps = streamFps,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },

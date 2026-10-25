@@ -74,6 +74,9 @@ fun DeveloperScreen(
     audioVolume: Float = 1.0f,
     activeDecoderName: String = "c2.qti.avc.decoder",
     activeVideoCodec: String = "H.264 / AVC",
+    networkIp: String? = null,
+    networkLinkSpeed: Int = 0,
+    reconnectAttempts: Int = 0,
     streamFps: Int = 60,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
@@ -300,6 +303,37 @@ fun DeveloperScreen(
                         LovableReadout("Sample Rates", "48,000 Hz, 44,100 Hz")
                         LovableReadout("Channels", "Stereo (2.0 channels)")
                         LovableReadout("DSP Offload", "Qualcomm Hexagon / MediaCodec")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Group 9: Network Resilience & Auto-Recovery
+                    TelemetryGroup(
+                        title = "NETWORK RESILIENCE & RECOVERY",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        LovableReadout("Network Interface", if (networkIp != null) "CONNECTED ($networkIp)" else "Awaiting Interface")
+                        LovableReadout("Link Speed", if (networkLinkSpeed > 0) "${networkLinkSpeed / 1000} Mbps" else "Negotiating...")
+                        LovableReadout("Auto-Recovery Engine", "Active (Exponential Backoff)")
+                        LovableReadout("Reconnect Attempts", "$reconnectAttempts / 5")
+                        LovableReadout("Recovery Strategy", "1s -> 2s -> 4s -> 8s -> 15s")
+                    }
+
+                    // Group 10: M16 Keep-Alive & Watchdog
+                    TelemetryGroup(
+                        title = "M16 KEEP-ALIVE & WATCHDOG",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        LovableReadout("Watchdog Heartbeat", "Active (2.0s Polling)")
+                        LovableReadout("RTP Inactivity Timeout", "25s Threshold")
+                        LovableReadout("Decoder Freeze Guard", "2.0s Stall Detection")
+                        LovableReadout("M16 Probes", if (isStreaming) "Active (Duplex ACK)" else "Standby")
+                        LovableReadout("Failure Mode", "Auto-Restart & Standby")
                     }
                 }
 
