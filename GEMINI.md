@@ -740,3 +740,27 @@ sequenceDiagram
   - Created [`NetworkRecoveryTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/NetworkRecoveryTest.kt) testing backoff progression, network status transitions, and state machine lifecycle.
   - 100% unit tests passing (`./gradlew.bat test`, 42/42 test cases).
   - Verified clean debug and release builds (`assembleDebug`, `assembleRelease`).
+
+
+### Protocol Bug Fix: UIBC Common Packet Header Bit Alignment & Pen Descriptor Registration (Completed)
+- **Root-Cause Analysis (Wi-Fi Display Specification v1.1.0 Section 4.11.1 Figure 4-9)**:
+  - Discovered that all 7 UIBC packet builders in `UibcProtocol.kt` (`buildGenericTouchEvent`, `buildGenericKeyEvent`, `buildHidcReportDescriptorPacket`, `buildHidcTouchReportPacket`, `buildHidcMouseReportPacket`, `buildHidcKeyboardReportPacket`, `buildHidcPenReportPacket`) were misinterpreting the 32-bit Common Packet Header layout.
+  - Per WFD Spec Figure 4-9:
+    - **Bits 0–2 (3 bits)**: Version (`0b000`)
+    - **Bit 3 (1 bit)**: Timestamp flag `T` (`0`)
+    - **Bits 4–7 (4 bits)**: **Input Category** (`0x00` = Generic, `0x01` = HIDC)
+    - **Bits 8–15 (8 bits)**: **Reserved** (`0x00`)
+    - **Bits 16–31 (16 bits)**: Total Length
+  - Previously, `Input Category` was placed into Octet 1 (the Reserved byte), while Octet 0 (Bits 4–7) was hardcoded to `0x00`.
+  - Because Windows specifically negotiated `input_category_list=HIDC; generic_cap_list=none`, Windows rejected every single incoming packet:
+    1. Input Category was read as `0` (Generic, which Windows disabled).
+    2. Octet 1 was read as non-zero (`0x01`), violating the all-zeros rule for the Reserved field.
+    3. The payload was formatted as HIDC, causing the parser to fail and discard all Report Descriptors and Touch Reports.
+- **Protocol & Engine Refactoring (`uibc/UibcProtocol.kt` & `uibc/UibcManager.kt`)**:
+  - Restructured all 7 constructors to pack `Input Category` into Octet 0 (`((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (category.value and 0x0F)`), with Octet 1 strictly set to `0x00` (`Reserved`).
+  - Added dual HID Report Descriptor dispatch upon UIBC socket connection: Transmits both the 82-byte Microsoft Touchscreen Descriptor (Report ID 1, `MultiTouch = 3`) and the 92-byte Microsoft Pen Digitizer Descriptor (Report ID 2, `SingleTouch = 2`) to Windows Virtual HID Framework (VHF).
+  - Streamlined `FullscreenPlayerScreen.kt` to check atomic `uibcManager.isUibcConnected.value` directly, ensuring zero-latency touch capture without waiting on Compose recomposition passes.
+- **Verification & Deployment**:
+  - 100% unit tests passing (`./gradlew.bat test`, 49/49 test cases).
+  - Both debug and release builds verified clean (`./gradlew.bat assembleDebug assembleRelease`).
+  - Installed and verified live on physical OnePlus Pad 2 (`4a0a11c1`) with confirmed UIBC touch event delivery over TCP port 50000.
