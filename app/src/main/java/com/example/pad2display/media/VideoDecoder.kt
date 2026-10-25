@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -19,6 +20,26 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "VideoDecoder"
 
 data class NalUnitInfo(val type: Int, val offset: Int, val length: Int)
+
+/**
+ * Supported video coding standards for Miracast / Wi-Fi Display.
+ */
+enum class VideoCodecType(
+    val mimeType: String,
+    val displayName: String,
+    val defaultDecoderName: String
+) {
+    AVC(
+        mimeType = MediaFormat.MIMETYPE_VIDEO_AVC,
+        displayName = "H.264 / AVC",
+        defaultDecoderName = "c2.qti.avc.decoder"
+    ),
+    HEVC(
+        mimeType = MediaFormat.MIMETYPE_VIDEO_HEVC,
+        displayName = "H.265 / HEVC",
+        defaultDecoderName = "c2.qti.hevc.decoder"
+    )
+}
 
 class VideoDecoder(
     private val onLog: (String) -> Unit = {}
@@ -36,7 +57,17 @@ class VideoDecoder(
 
     var onRequestKeyframe: (() -> Unit)? = null
 
+    // Active codec standard state
+    private val _activeCodecType = MutableStateFlow(VideoCodecType.AVC)
+    val activeCodecType: StateFlow<VideoCodecType> = _activeCodecType.asStateFlow()
+
+    private val _decoderName = MutableStateFlow(VideoCodecType.AVC.defaultDecoderName)
+    val decoderName: StateFlow<String> = _decoderName.asStateFlow()
+
     // Cached Parameter Sets for immediate decoder bootstrapping
+    @Volatile
+    var cachedVps: ByteArray? = null
+        private set
     @Volatile
     var cachedSps: ByteArray? = null
         private set
@@ -58,6 +89,27 @@ class VideoDecoder(
 
     private val _activeFormat = MutableStateFlow<VideoFormatInfo?>(null)
     val activeFormat: StateFlow<VideoFormatInfo?> = _activeFormat.asStateFlow()
+
+    @Synchronized
+    fun setCodecType(newType: VideoCodecType) {
+        if (_activeCodecType.value == newType) return
+        val oldType = _activeCodecType.value
+        log("Switching video codec standard: ${oldType.displayName} -> ${newType.displayName}")
+        _activeCodecType.value = newType
+        _decoderName.value = newType.defaultDecoderName
+
+        // Reset parameter sets for new codec type
+        cachedVps = null
+        cachedSps = null
+        cachedPps = null
+        pendingKeyframe = null
+
+        val surface = renderSurface
+        if (surface != null && surface.isValid) {
+            initCodec(surface)
+            onRequestKeyframe?.invoke()
+        }
+    }
 
     @Synchronized
     fun setSurface(surface: Surface?) {
@@ -87,24 +139,38 @@ class VideoDecoder(
     @Synchronized
     private fun initCodec(surface: Surface) {
         releaseCodec()
+        val currentType = _activeCodecType.value
         try {
-            // Default 1920x1080 @ 60fps AVC decoder
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 1920, 1080)
+            val format = MediaFormat.createVideoFormat(currentType.mimeType, 1920, 1080)
             // Low latency decoding flags for Snapdragon / Android 11+
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            // 2 MB input buffer accommodating high-detail 3K / 4K IDR keyframes
-            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024)
+            // 3 MB input buffer accommodating high-detail 3K / 4K IDR keyframes for HEVC, 2 MB for AVC
+            val maxInputSize = if (currentType == VideoCodecType.HEVC) 3 * 1024 * 1024 else 2 * 1024 * 1024
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
 
             // Inject cached parameter sets if available to configure codec immediately
-            val sps = cachedSps
-            val pps = cachedPps
-            if (sps != null && pps != null) {
-                format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
-                log("Configured MediaCodec with pre-cached SPS (${sps.size} B) & PPS (${pps.size} B)")
+            if (currentType == VideoCodecType.HEVC) {
+                // In Android MediaCodec for HEVC, csd-0 contains concatenated Annex-B VPS, SPS, and PPS
+                val vps = cachedVps
+                val sps = cachedSps
+                val pps = cachedPps
+                if (sps != null && pps != null) {
+                    val csd0 = buildHevcCsd0(vps, sps, pps)
+                    format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
+                    log("Configured MediaCodec for HEVC with pre-cached VPS/SPS/PPS (${csd0.size} B in csd-0)")
+                }
+            } else {
+                // In Android MediaCodec for AVC, csd-0 is SPS, csd-1 is PPS
+                val sps = cachedSps
+                val pps = cachedPps
+                if (sps != null && pps != null) {
+                    format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                    format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                    log("Configured MediaCodec for AVC with pre-cached SPS (${sps.size} B) & PPS (${pps.size} B)")
+                }
             }
 
-            val newCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val newCodec = MediaCodec.createDecoderByType(currentType.mimeType)
             newCodec.configure(format, surface, null, 0)
             newCodec.start()
 
@@ -112,7 +178,8 @@ class VideoDecoder(
             isConfigured = true
             renderSurface = surface
             framesRendered = 0L
-            log("Hardware H.264 Video Decoder started on Surface (${newCodec.name})")
+            _decoderName.value = newCodec.name
+            log("Hardware ${currentType.displayName} Video Decoder started on Surface (${newCodec.name})")
 
             // Start dedicated input feeding worker
             inputJob = scope.launch {
@@ -165,7 +232,7 @@ class VideoDecoder(
                                 framesRendered++
                                 lastRenderTime = System.currentTimeMillis()
                                 if (framesRendered % 300L == 1L) {
-                                    log("Video pipeline rendering active: $framesRendered frames displayed")
+                                    log("Video pipeline rendering active: $framesRendered frames displayed (${_decoderName.value})")
                                 }
                             }
                         } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -184,7 +251,7 @@ class VideoDecoder(
                             if (width > 0 && height > 0) {
                                 val fmt = VideoFormatInfo(width, height)
                                 _activeFormat.value = fmt
-                                log("Active Video Format: ${fmt.displayString}")
+                                log("Active Video Format: ${fmt.displayString} (${_activeCodecType.value.displayName})")
                             }
                         }
 
@@ -205,48 +272,93 @@ class VideoDecoder(
                 inputQueue.offer(AccessUnit(kf, kf.size, System.nanoTime() / 1000, true))
             }
         } catch (e: Exception) {
-            log("Failed to initialize MediaCodec: ${e.message}")
+            log("Failed to initialize MediaCodec (${currentType.mimeType}): ${e.message}")
         }
     }
 
     /**
      * Feed video elementary stream access unit from TsDemuxer.
-     * Extracts SPS/PPS, caches keyframes, and submits asynchronously to input queue.
+     * Extracts VPS/SPS/PPS, caches keyframes, and submits asynchronously to input queue.
      */
     fun decodeAccessUnit(data: ByteArray, length: Int, ptsUs: Long) {
-        // Scan NAL units for SPS (7), PPS (8), IDR (5)
-        val nals = extractNalUnits(data, length)
-        var hasIdr = false
+        var isHevc = _activeCodecType.value == VideoCodecType.HEVC
 
-        for (nal in nals) {
-            when (nal.type) {
-                7 -> { // SPS
-                    val spsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                    cachedSps = spsBytes
-                    log("Extracted and cached SPS (${spsBytes.size} bytes)")
+        // Auto-detect codec mismatch from stream NAL headers if needed:
+        if (!isHevc) {
+            // Check if incoming NAL is HEVC VPS (type 32)
+            val firstNalTypeHevc = peekFirstNalType(data, length, isHevc = true)
+            if (firstNalTypeHevc == 32 || firstNalTypeHevc == 33) {
+                log("Auto-detected HEVC parameter set in incoming stream! Switching decoder to HEVC...")
+                setCodecType(VideoCodecType.HEVC)
+                isHevc = true
+            }
+        } else {
+            // Check if incoming NAL is AVC SPS (type 7)
+            val firstNalTypeAvc = peekFirstNalType(data, length, isHevc = false)
+            if (firstNalTypeAvc == 7) {
+                log("Auto-detected AVC SPS in incoming stream! Switching decoder to AVC...")
+                setCodecType(VideoCodecType.AVC)
+                isHevc = false
+            }
+        }
+
+        val nals = extractNalUnits(data, length, isHevc)
+        var hasKeyframe = false
+
+        if (isHevc) {
+            for (nal in nals) {
+                when (nal.type) {
+                    32 -> { // VPS
+                        val vpsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
+                        cachedVps = vpsBytes
+                        log("Extracted and cached HEVC VPS (${vpsBytes.size} bytes)")
+                    }
+                    33 -> { // SPS
+                        val spsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
+                        cachedSps = spsBytes
+                        log("Extracted and cached HEVC SPS (${spsBytes.size} bytes)")
+                    }
+                    34 -> { // PPS
+                        val ppsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
+                        cachedPps = ppsBytes
+                        log("Extracted and cached HEVC PPS (${ppsBytes.size} bytes)")
+                    }
+                    19, 20, 21 -> { // IDR_W_RADL, IDR_N_LP, CRA_NUT
+                        hasKeyframe = true
+                    }
                 }
-                8 -> { // PPS
-                    val ppsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                    cachedPps = ppsBytes
-                    log("Extracted and cached PPS (${ppsBytes.size} bytes)")
-                }
-                5 -> { // IDR Keyframe
-                    hasIdr = true
+            }
+        } else {
+            for (nal in nals) {
+                when (nal.type) {
+                    7 -> { // SPS
+                        val spsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
+                        cachedSps = spsBytes
+                        log("Extracted and cached AVC SPS (${spsBytes.size} bytes)")
+                    }
+                    8 -> { // PPS
+                        val ppsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
+                        cachedPps = ppsBytes
+                        log("Extracted and cached AVC PPS (${ppsBytes.size} bytes)")
+                    }
+                    5 -> { // IDR Keyframe
+                        hasKeyframe = true
+                    }
                 }
             }
         }
 
-        if (hasIdr) {
+        if (hasKeyframe) {
             pendingKeyframe = data.copyOf(length)
         }
 
         // Bound queue to prevent memory growth or latency spikes during network bursts
-        if (inputQueue.size >= 45 && !hasIdr) {
+        if (inputQueue.size >= 45 && !hasKeyframe) {
             // Drop oldest non-keyframe if queue is backing up
             return
         }
 
-        inputQueue.offer(AccessUnit(data.copyOf(length), length, ptsUs, hasIdr))
+        inputQueue.offer(AccessUnit(data.copyOf(length), length, ptsUs, hasKeyframe))
     }
 
     @Synchronized
@@ -267,7 +379,12 @@ class VideoDecoder(
         log("Hardware Video Decoder released")
     }
 
-    private fun extractNalUnits(data: ByteArray, length: Int): List<NalUnitInfo> {
+    /**
+     * Parse NAL units from Annex-B elementary stream.
+     * For AVC (H.264), NAL type is (byte0 & 0x1F).
+     * For HEVC (H.265), NAL type is ((byte0 ushr 1) & 0x3F).
+     */
+    fun extractNalUnits(data: ByteArray, length: Int, isHevc: Boolean): List<NalUnitInfo> {
         val list = mutableListOf<NalUnitInfo>()
         var i = 0
         var lastStart = -1
@@ -285,7 +402,12 @@ class VideoDecoder(
                     if (lastStart >= 0) {
                         list.add(NalUnitInfo(lastType, lastStart, i - lastStart))
                     }
-                    lastType = data[i + startCodeLen].toInt() and 0x1F
+                    val headerByte = data[i + startCodeLen].toInt()
+                    lastType = if (isHevc) {
+                        (headerByte ushr 1) and 0x3F
+                    } else {
+                        headerByte and 0x1F
+                    }
                     lastStart = i
                     i += startCodeLen
                     continue
@@ -299,7 +421,35 @@ class VideoDecoder(
         return list
     }
 
-    private fun normalizeNalWithStartCode(raw: ByteArray): ByteArray {
+    private fun peekFirstNalType(data: ByteArray, length: Int, isHevc: Boolean): Int {
+        var i = 0
+        while (i <= length - 4) {
+            if (data[i] == 0.toByte() && data[i + 1] == 0.toByte()) {
+                var startCodeLen = 0
+                if (data[i + 2] == 1.toByte()) {
+                    startCodeLen = 3
+                } else if (data[i + 2] == 0.toByte() && i <= length - 5 && data[i + 3] == 1.toByte()) {
+                    startCodeLen = 4
+                }
+                if (startCodeLen > 0 && (i + startCodeLen < length)) {
+                    val headerByte = data[i + startCodeLen].toInt()
+                    return if (isHevc) (headerByte ushr 1) and 0x3F else headerByte and 0x1F
+                }
+            }
+            i++
+        }
+        return -1
+    }
+
+    fun buildHevcCsd0(vps: ByteArray?, sps: ByteArray, pps: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        vps?.let { out.write(normalizeNalWithStartCode(it)) }
+        out.write(normalizeNalWithStartCode(sps))
+        out.write(normalizeNalWithStartCode(pps))
+        return out.toByteArray()
+    }
+
+    fun normalizeNalWithStartCode(raw: ByteArray): ByteArray {
         if (raw.size >= 4 && raw[0] == 0.toByte() && raw[1] == 0.toByte() && raw[2] == 0.toByte() && raw[3] == 1.toByte()) {
             return raw
         }

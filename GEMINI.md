@@ -666,3 +666,31 @@ sequenceDiagram
 - **Automated Verification & Quality**:
   - 100% unit tests passing (`./gradlew.bat test`), including new comprehensive audio test suite in [`AudioTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/AudioTest.kt).
   - Clean debug and release builds verified (`./gradlew.bat assembleDebug assembleRelease`).
+
+
+### Milestone 12: HEVC / H.265 Hardware Video Decoding (Completed)
+- **HEVC Parameter Set Caching & Aggregation (`media/VideoDecoder.kt`)**:
+  - High-efficiency 2-byte NAL unit parsing: `(headerByte ushr 1) and 0x3F` extracting standard ITU-T H.265 / ISO/IEC 23008-2 NAL types:
+    - VPS (`32`, `0x20`): Video Parameter Set
+    - SPS (`33`, `0x21`): Sequence Parameter Set
+    - PPS (`34`, `0x22`): Picture Parameter Set
+    - IDR Keyframes: `19` (IDR_W_RADL), `20` (IDR_N_LP), `21` (CRA_NUT)
+  - Parameter set aggregation (`buildHevcCsd0`): Constructs concatenated Annex-B 4-byte start-coded VPS + SPS + PPS buffer in `csd-0` required by Android `MediaCodec` for `video/hevc`.
+  - Dynamic hardware decoder switching: Seamlessly switches between `MediaFormat.MIMETYPE_VIDEO_AVC` (`c2.qti.avc.decoder`) and `MediaFormat.MIMETYPE_VIDEO_HEVC` (`c2.qti.hevc.decoder`) on Snapdragon 8 Gen 3 with `KEY_LOW_LATENCY = 1` and expanded 3 MB input buffers.
+  - Automatic stream codec mismatch detection: Self-heals and auto-reconfigures decoder standard upon inspecting incoming elementary stream NAL units.
+- **MPEG-TS PMT Stream Type Detection (`media/TsDemuxer.kt`)**:
+  - Parses Program Map Table (PMT) elementary stream descriptors:
+    - Stream Type `0x24`: H.265 / HEVC video (`isVideoHevc = true`)
+    - Stream Type `0x1B`: H.264 / AVC video (`isVideoHevc = false`)
+  - Dynamic `onVideoCodecChanged` callback triggers instantaneous decoder reconfiguration upon stream standard transitions.
+- **RTSP MS-WFDPE HEVC Signaling (`rtsp/RtspServer.kt`)**:
+  - Advertises `microsoft_video_codecs: 01 00000003` in M3 capabilities response per `[MS-WFDPE]` Section 2.2.2.1, indicating HEVC Main and Main 10 profile support to Windows 10/11.
+  - Inspects `SET_PARAMETER` requests for `microsoft_video_codecs` and pre-configures decoder pipeline via `onVideoCodecSelected`.
+- **UI & Telemetry Integration**:
+  - `DeveloperScreen.kt`: Dynamic hardware decoder readout displaying live active component (`c2.qti.hevc.decoder` / `c2.qti.avc.decoder`) and active video standard (`H.265 / HEVC` / `H.264 / AVC`).
+  - `MainAppScaffold.kt`: Connected service state flows `activeVideoCodec` and `activeDecoderName` to UI.
+  - `SettingsScreen.kt`: Updated hardware profile to reflect dual Qualcomm AVC/HEVC hardware decoders.
+- **Automated Verification**:
+  - Created [`HevcTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/HevcTest.kt) covering 2-byte NAL parsing, multi-NAL Annex-B stream extraction, `csd-0` construction, and PMT 0x24/0x1B stream type switching.
+  - 100% unit tests passing (`./gradlew.bat test`, 32/32 test cases).
+  - Verified clean debug and release builds (`assembleDebug`, `assembleRelease`).
