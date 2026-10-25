@@ -56,7 +56,7 @@ import com.example.pad2display.ui.components.LovableToggle
 import com.example.pad2display.ui.components.dimensionsLabel
 
 /**
- * Session Screen matching the Lovable UI Design System (pixel-perfect-session-bridge).
+ * Session Screen matching the Lovable UI Design System with Real Live Controls.
  */
 @Composable
 fun SessionScreen(
@@ -119,7 +119,7 @@ fun SessionScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Connect to a PC to see session controls.",
+                        text = "Connect from Windows (Win + K) to control live session streaming.",
                         color = LovableTheme.colors.muted,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
@@ -294,7 +294,7 @@ fun SessionScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // Action Toggles (Background Streaming & Signal Simulation)
+                    // Real Action Toggles (Background Streaming & Multi-Touch UIBC)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -306,26 +306,12 @@ fun SessionScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        Surface(
-                            color = LovableTheme.colors.panel2,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, LovableTheme.colors.line),
+                        LovableToggle(
+                            label = "Multi-touch input (UIBC)",
+                            checked = isTouchEnabled,
+                            onCheckedChange = { onToggleTouch() },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Simulate signal drop → auto-reconnect",
-                                    color = LovableTheme.colors.warn,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))

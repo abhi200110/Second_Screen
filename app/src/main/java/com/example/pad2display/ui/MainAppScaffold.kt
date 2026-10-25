@@ -31,7 +31,7 @@ import com.example.pad2display.ui.components.SecondScreenTopBar
 import com.example.pad2display.ui.components.dimensionsLabel
 
 /**
- * Main Application Shell matching the Lovable UI Design System (pixel-perfect-session-bridge).
+ * Main Application Shell matching the Lovable UI Design System with Real Telemetry.
  */
 @Composable
 fun MainAppScaffold(
@@ -214,6 +214,8 @@ fun MainAppScaffold(
                             videoFormat = videoFormat,
                             miceDiscoveryState = miceDiscoveryState,
                             miceServerState = miceServerState,
+                            uibcState = uibcState,
+                            streamFps = streamFps,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },
                             onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }
