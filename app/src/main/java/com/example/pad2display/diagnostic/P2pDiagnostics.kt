@@ -15,6 +15,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Looper
 import android.util.Log
+import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,7 +107,9 @@ class P2pDiagnosticsController(private val context: Context) {
                     requestGroupInfo()
                     if (isConnected) {
                         configureWfdSink(true) { success, msg ->
-                            Log.e("P2pDiagnostics", "Re-applied WFD Sink to connected group: $msg")
+                            if (BuildConfig.DEBUG) {
+                                Log.e("P2pDiagnostics", "Re-applied WFD Sink to connected group: $msg")
+                            }
                         }
                     }
                     updateState {
@@ -415,7 +418,9 @@ class P2pDiagnosticsController(private val context: Context) {
                     val setDeviceTypeMethod = wfdInfoClass.getMethod("setDeviceType", Int::class.javaPrimitiveType)
                     setDeviceTypeMethod.invoke(wfdInfoInstance, 1)
                 } catch (e: Exception) {
-                    Log.w("P2pDiagnostics", "setDeviceType failed: ${e.message}")
+                    if (BuildConfig.DEBUG) {
+                        Log.w("P2pDiagnostics", "setDeviceType failed: ${e.message}")
+                    }
                 }
 
                 // Control Port: 7236
@@ -423,7 +428,9 @@ class P2pDiagnosticsController(private val context: Context) {
                     val setControlPortMethod = wfdInfoClass.getMethod("setControlPort", Int::class.javaPrimitiveType)
                     setControlPortMethod.invoke(wfdInfoInstance, 7236)
                 } catch (e: Exception) {
-                    Log.w("P2pDiagnostics", "setControlPort failed: ${e.message}")
+                    if (BuildConfig.DEBUG) {
+                        Log.w("P2pDiagnostics", "setControlPort failed: ${e.message}")
+                    }
                 }
 
                 // Max Throughput: 50 Mbps

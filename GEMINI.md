@@ -787,3 +787,22 @@ sequenceDiagram
 - **Skill Location**: [`.agents/skills/secondscreen-audit/SKILL.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.agents/skills/secondscreen-audit/SKILL.md)
 - **SCA Reference**: [`.agents/skills/secondscreen-audit/references/sca-audit.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.agents/skills/secondscreen-audit/references/sca-audit.md)
 - **Scope**: Standardized 15-section read-only engineering audit covering OWASP MASVS v2 security, API/protocol compliance (WFD v1.1.0, `[MS-WFDPE]`, `[MS-MICE]`, RTSP, RTP/MPEG-TS, ADTS/AAC, UIBC/HIDC), zero sensitive data leakage, no unnecessary storage/code, concurrency/race conditions, Android platform compatibility, full Software Composition Analysis (SCA) & dependency/supply-chain security, real-time streaming performance, regression impact analysis, and strict evidence classification (`CONFIRMED`, `POTENTIAL`, `NEEDS INVESTIGATION`, `NOT APPLICABLE`, `REQUIRES DEVICE TEST`, `REQUIRES WINDOWS TEST`).
+
+
+### Security, Protocol & Concurrency Hardening (`fix/audit-security-concurrency`)
+- **`AudioPlayer` AAC Output Worker & Allocation Fix (`media/AudioPlayer.kt`)**:
+  - Fixed critical bug where `outputJob` exited immediately on `start()` because `audioCodec` is lazily initialized on the first ADTS frame; `outputJob` now waits with non-blocking `delay(10)` until `audioCodec != null && isCodecConfigured`.
+  - Added `@Volatile` visibility for cross-thread codec/track flags, `SupervisorJob()`, `CancellationException` rethrowing, `AtomicLong` packet counter, and reusable LPCM byte-swap buffer.
+- **`RtspServer` Protocol Framing & Lifecycle Races (`rtsp/RtspServer.kt`)**:
+  - Switched RTSP session input from `BufferedReader` (`CharArray`) to `BufferedInputStream` with bounded header lines (max 64 lines, 2048 B/line) and exact UTF-8 octet `Content-Length` reading.
+  - Synchronized all RTSP socket writes via a shared `sendMessage` helper, closed stale prior server sockets on `accept()`, cleared `currentSessionId` / `currentPresentationUrl` / `negotiatedUibcPort` cleanly on active-session `finally`, and validated `wfd_presentation_URL` host matching `remoteIp` plus UIBC port bounds (`1..65535`).
+- **`SecondScreenService`, `MiceServer` & `RtpReceiver` Hardening**:
+  - Fixed `disconnectSession()` ordering so `_connectionState` transitions to `DISCOVERING` before `rtspServer.stop()`, preventing intentional user disconnects from triggering `INTERRUPTED` -> `RECONNECTING`.
+  - Guarded `MiceServer` (`rtspPort in 1..65535`, max 8 concurrent clients) and `SecondScreenService` peer IP ownership (`activePeerIp`) against unsolicited LAN session hijack / `STOP_PROJECTION` spoofing.
+  - Tightened `RtpReceiver` source IP check (`senderIp != authorizedIp`), switched `SecondScreenService.addLog` to thread-safe `_eventLogs.update` with `DateTimeFormatter`, prevented redundant `NetworkMonitor.onAvailable` restarts during active/discovery states, and released all component coroutine scopes in `onDestroy()`.
+- **`TsDemuxer` Bounds & Buffer Caps (`media/TsDemuxer.kt`)**:
+  - Added `offset`/`length` validation on `processRtpPayload`, PES start-code prefix checks before reading `pesHeaderDataLen`, and bounded accumulation caps (`MAX_VIDEO_FRAME_BYTES = 4 MB`, `MAX_AUDIO_FRAME_BYTES = 64 KB`).
+- **Release Logging Hygiene (`app/build.gradle.kts` & Components)**:
+  - Enabled `buildConfig = true` and gated `Log.*` / `println` protocol/peer telemetry on `BuildConfig.DEBUG`.
+- **Regression Unit Tests (`AudioTest.kt` & `ProtocolTest.kt`)**:
+  - Added real tests for `TsDemuxer` bounds/buffer caps, `AudioPlayer` start/stop lifecycle, `RtspServer` UTF-8 octet framing + host/port validation + reconnect without `stop()`, and `MiceServer` port validation (`54/54` unit tests passing across debug and release).

@@ -6,9 +6,13 @@ import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.util.Log
+import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +21,7 @@ import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "AudioPlayer"
 
@@ -99,17 +104,25 @@ data class AdtsHeader(
 class AudioPlayer(
     private val onLog: (String) -> Unit = {}
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
+    @Volatile
     private var audioTrack: AudioTrack? = null
+    @Volatile
     private var audioCodec: MediaCodec? = null
 
     private var inputJob: Job? = null
     private var outputJob: Job? = null
 
+    @Volatile
     private var currentSampleRate = 48000
+    @Volatile
     private var currentChannelCount = 2
+    @Volatile
     private var isCodecConfigured = false
+
+    private val packetCount = AtomicLong(0L)
+    private var lpcmSwapBuffer = ByteArray(8192)
 
     private data class AudioAccessUnit(
         val data: ByteArray,
@@ -135,7 +148,9 @@ class AudioPlayer(
     val audioPacketsReceived: StateFlow<Long> = _audioPacketsReceived.asStateFlow()
 
     private fun log(message: String) {
-        Log.i(TAG, message)
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, message)
+        }
         onLog("[Audio] $message")
     }
 
@@ -236,7 +251,7 @@ class AudioPlayer(
                     break
                 } ?: continue
 
-                _audioPacketsReceived.value += 1
+                _audioPacketsReceived.value = packetCount.incrementAndGet()
 
                 if (unit.isAac) {
                     processAacFrame(unit)
@@ -250,9 +265,9 @@ class AudioPlayer(
         outputJob = scope.launch {
             val bufferInfo = MediaCodec.BufferInfo()
             while (isActive) {
-                val codec = audioCodec ?: break
-                if (!isCodecConfigured) {
-                    Thread.sleep(10)
+                val codec = audioCodec
+                if (codec == null || !isCodecConfigured) {
+                    delay(10)
                     continue
                 }
 
@@ -266,11 +281,7 @@ class AudioPlayer(
                                 outBuf.limit(bufferInfo.offset + bufferInfo.size)
 
                                 val currentTrack = audioTrack
-                                if (currentTrack != null) {
-                                    val currentVol = if (_isMuted.value) 0.0f else _volume.value
-                                    currentTrack.setVolume(currentVol)
-                                    currentTrack.write(outBuf, bufferInfo.size, AudioTrack.WRITE_BLOCKING)
-                                }
+                                currentTrack?.write(outBuf, bufferInfo.size, AudioTrack.WRITE_BLOCKING)
                             }
                             codec.releaseOutputBuffer(outIndex, false)
                         }
@@ -285,8 +296,10 @@ class AudioPlayer(
                             initAudioTrack(sampleRate, channels)
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    if (isActive && isCodecConfigured) {
+                    if (isActive && isCodecConfigured && BuildConfig.DEBUG) {
                         Log.w(TAG, "Audio output dequeue warning: ${e.message}")
                     }
                 }
@@ -332,13 +345,15 @@ class AudioPlayer(
         }
 
         val track = audioTrack ?: return
-        val currentVol = if (_isMuted.value) 0.0f else _volume.value
-        track.setVolume(currentVol)
 
         // Wi-Fi Display LPCM is 16-bit signed Big-Endian stereo.
         // Android AudioTrack expects 16-bit Little-Endian, so swap byte pairs:
-        val leData = ByteArray(unit.length)
         val limit = (unit.length / 2) * 2
+        if (limit <= 0) return
+        if (lpcmSwapBuffer.size < limit) {
+            lpcmSwapBuffer = ByteArray(limit)
+        }
+        val leData = lpcmSwapBuffer
         for (i in 0 until limit step 2) {
             leData[i] = unit.data[i + 1]
             leData[i + 1] = unit.data[i]

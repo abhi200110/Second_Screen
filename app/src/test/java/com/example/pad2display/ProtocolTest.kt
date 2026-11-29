@@ -2,10 +2,25 @@ package com.example.pad2display
 
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.TsDemuxer
+import com.example.pad2display.mice.MICE_CMD_SOURCE_READY
+import com.example.pad2display.mice.MiceServer
+import com.example.pad2display.mice.TLV_FRIENDLY_NAME
+import com.example.pad2display.mice.TLV_RTSP_PORT
+import com.example.pad2display.rtsp.RtspServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.BufferedInputStream
+import java.io.OutputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ProtocolTest {
 
@@ -219,6 +234,157 @@ class ProtocolTest {
         assertEquals(7, nalTypes[0]) // SPS
         assertEquals(8, nalTypes[1]) // PPS
         assertEquals(5, nalTypes[2]) // IDR
+    }
+
+    @Test
+    fun testRtspServerUtf8OctetLengthValidationAndReconnect() {
+        val port = ServerSocket(0).use { it.localPort }
+        var uibcTriggered = false
+        val server = RtspServer(defaultPort = port)
+        server.onUibcNegotiated = { _, _ -> uibcTriggered = true }
+
+        try {
+            server.start(port)
+            // Wait briefly for server socket bind
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            // Session 1: test multi-byte UTF-8 Content-Length, mismatched URL rejection, out-of-range UIBC port
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3000
+                val out: OutputStream = sock.getOutputStream()
+                val input = BufferedInputStream(sock.getInputStream())
+
+                val buf = ByteArray(4096)
+                val acc = StringBuilder()
+                fun readUntilContains(needle: String): String {
+                    val readDeadline = System.currentTimeMillis() + 3000
+                    while (!acc.contains(needle) && System.currentTimeMillis() < readDeadline) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        acc.append(String(buf, 0, n, StandardCharsets.UTF_8))
+                    }
+                    return acc.toString()
+                }
+
+                // Send M1 OPTIONS -> server replies with M1 200 OK and M2 OPTIONS *
+                out.write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nRequire: org.wfa.wfd1.0\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val afterM1 = readUntilContains("OPTIONS * RTSP/1.0")
+                assertTrue("Expected M1 200 OK", afterM1.contains("RTSP/1.0 200 OK"))
+
+                // Send SET_PARAMETER with multi-byte UTF-8 body, invalid UIBC port 99999, and mismatched presentation URL
+                val bodyStr = "wfd_presentation_URL: rtsp://10.99.99.99/evil\r\nwfd_uibc_capability: port=99999\r\n# ütf8-éxtra\r\n"
+                val bodyOctets = bodyStr.toByteArray(StandardCharsets.UTF_8)
+                val req = "SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 2\r\nContent-Length: ${bodyOctets.size}\r\n\r\n"
+                out.write(req.toByteArray(StandardCharsets.UTF_8))
+                out.write(bodyOctets)
+                out.flush()
+
+                val afterCSeq2 = readUntilContains("CSeq: 2")
+                assertTrue("Expected SET_PARAMETER 200 OK for CSeq: 2", afterCSeq2.contains("CSeq: 2"))
+                assertFalse("Out-of-range UIBC port must not trigger UIBC", uibcTriggered)
+                assertFalse(
+                    "Mismatched host wfd_presentation_URL must be rejected",
+                    server.serverState.value.presentationUrl.contains("10.99.99.99")
+                )
+
+                // Follow up immediately on same TCP stream to prove UTF-8 octet framing stayed aligned
+                out.write("GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 3\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val afterCSeq3 = readUntilContains("CSeq: 3")
+                assertTrue("Expected Keep-Alive 200 OK for CSeq: 3 after UTF-8 body", afterCSeq3.contains("CSeq: 3"))
+            }
+
+            // Wait briefly for server finally block to reset session state
+            Thread.sleep(100)
+
+            // Session 2 without calling server.stop(): must still accept and respond cleanly
+            Socket("127.0.0.1", port).use { sock2 ->
+                sock2.soTimeout = 3000
+                val out2 = sock2.getOutputStream()
+                val input2 = BufferedInputStream(sock2.getInputStream())
+                out2.write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out2.flush()
+
+                val buf2 = ByteArray(2048)
+                val n = input2.read(buf2)
+                assertTrue("Second RTSP session must succeed without server.stop()", String(buf2, 0, n).contains("200 OK"))
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testMiceServerPortValidation() {
+        val port = ServerSocket(0).use { it.localPort }
+        var invalidTriggered = false
+        val validLatch = CountDownLatch(1)
+        var receivedPort = -1
+        var receivedName = ""
+
+        val miceServer = MiceServer(
+            port = port,
+            onSourceReady = { _, rtspPort, friendlyName ->
+                if (rtspPort == 0) {
+                    invalidTriggered = true
+                } else {
+                    receivedPort = rtspPort
+                    receivedName = friendlyName
+                    validLatch.countDown()
+                }
+            }
+        )
+
+        fun buildSourceReadyFrame(name: String, rtspPort: Int): ByteArray {
+            val nameBytes = name.toByteArray(StandardCharsets.UTF_16LE)
+            val payloadSize = (3 + nameBytes.size) + (3 + 2)
+            val totalSize = 4 + payloadSize
+            val bb = ByteBuffer.allocate(totalSize).order(ByteOrder.BIG_ENDIAN)
+            bb.putShort(totalSize.toShort())
+            bb.put(1.toByte())
+            bb.put(MICE_CMD_SOURCE_READY.toByte())
+            bb.put(TLV_FRIENDLY_NAME.toByte())
+            bb.putShort(nameBytes.size.toShort())
+            bb.put(nameBytes)
+            bb.put(TLV_RTSP_PORT.toByte())
+            bb.putShort(2.toShort())
+            bb.putShort(rtspPort.toShort())
+            return bb.array()
+        }
+
+        try {
+            miceServer.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!miceServer.serverState.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("MiceServer must be running", miceServer.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                // Invalid port 0 must be rejected
+                out.write(buildSourceReadyFrame("BadPC", 0))
+                out.flush()
+                Thread.sleep(100)
+                assertFalse("Invalid port 0 must not invoke onSourceReady", invalidTriggered)
+            }
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                out.write(buildSourceReadyFrame("GoodPC", 7236))
+                out.flush()
+                assertTrue("Valid SOURCE_READY must invoke callback", validLatch.await(3, TimeUnit.SECONDS))
+                assertEquals(7236, receivedPort)
+                assertEquals("GoodPC", receivedName)
+            }
+        } finally {
+            miceServer.release()
+        }
     }
 }
 

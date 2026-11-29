@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.pad2display.BuildConfig
 import com.example.pad2display.MainActivity
 import com.example.pad2display.R
 import com.example.pad2display.media.AudioPlayer
@@ -37,14 +38,16 @@ import com.example.pad2display.uibc.UibcManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val TAG = "SecondScreenService"
@@ -68,7 +71,12 @@ class SecondScreenService : Service() {
     }
 
     private val binder = LocalBinder()
-    private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val logTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
+
+    @Volatile
+    private var activePeerIp: String? = null
+    private var reconnectJob: Job? = null
 
     // ------------------------------------------------------------------------
     // Pipeline Components
@@ -204,19 +212,19 @@ class SecondScreenService : Service() {
             miceDiscovery.stopAdvertising()
         } catch (_: Exception) {}
         try {
-            miceServer.stop()
+            miceServer.release()
         } catch (_: Exception) {}
         try {
-            rtspServer.stop()
+            rtspServer.release()
         } catch (_: Exception) {}
         try {
-            rtpReceiver.stop()
+            rtpReceiver.release()
         } catch (_: Exception) {}
         try {
-            videoDecoder.releaseCodec()
+            videoDecoder.release()
         } catch (_: Exception) {}
         try {
-            uibcManager.disconnect()
+            uibcManager.release()
         } catch (_: Exception) {}
         try {
             audioPlayer.release()
@@ -253,11 +261,14 @@ class SecondScreenService : Service() {
             }
 
             onNetworkRestored = { newIp ->
-                addLog("Wi-Fi restored (${newIp ?: "Active"}). Initiating auto-recovery...")
-                serviceScope.launch {
-                    delay(500)
-                    _reconnectAttempts.value = 0
-                    restartActiveMode()
+                addLog("Wi-Fi restored (${newIp ?: "Active"}). Checking recovery state...")
+                if (_connectionState.value == ConnectionState.INTERRUPTED || _connectionState.value == ConnectionState.RECONNECTING) {
+                    reconnectJob?.cancel()
+                    reconnectJob = serviceScope.launch {
+                        delay(500)
+                        _reconnectAttempts.value = 0
+                        restartActiveMode()
+                    }
                 }
             }
         }
@@ -313,6 +324,9 @@ class SecondScreenService : Service() {
             rtpPort = DEFAULT_RTP_PORT,
             onStreamStarted = { remoteIp, port ->
                 addLog(">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port...")
+                reconnectJob?.cancel()
+                reconnectJob = null
+                activePeerIp = remoteIp
                 _reconnectAttempts.value = 0
                 tsDemuxer.reset()
                 rtpReceiver.expectedSenderIp = remoteIp
@@ -329,6 +343,7 @@ class SecondScreenService : Service() {
             },
             onStreamStopped = {
                 addLog("Media stream stopped. Resetting RTP receiver and decoder...")
+                activePeerIp = null
                 uibcManager.onDisabled()
                 rtpReceiver.expectedSenderIp = null
                 rtpReceiver.stop()
@@ -342,7 +357,8 @@ class SecondScreenService : Service() {
                     val delayMs = NetworkMonitor.computeBackoffDelayMs(attempt)
                     _reconnectAttempts.value = attempt + 1
                     addLog("Stream interrupted unexpectedly. Triggering auto-recovery in ${delayMs / 1000}s (Attempt ${_reconnectAttempts.value})...")
-                    serviceScope.launch {
+                    reconnectJob?.cancel()
+                    reconnectJob = serviceScope.launch {
                         delay(delayMs)
                         _connectionState.value = ConnectionState.RECONNECTING
                         delay(500)
@@ -380,14 +396,30 @@ class SecondScreenService : Service() {
         miceServer = MiceServer(
             port = MICE_TCP_PORT,
             onSourceReady = { sourceIp, sourceRtspPort, friendlyName ->
-                addLog(">>> [MS-MICE] Source Ready received from '$friendlyName' ($sourceIp:$sourceRtspPort)! Connecting RTSP Client...")
-                _connectionState.value = ConnectionState.CONNECTING
-                updateNotification()
-                rtspServer.connectAsClient(sourceIp, sourceRtspPort)
+                val currentPeer = activePeerIp
+                val currentState = _connectionState.value
+                if (currentPeer != null && currentPeer != sourceIp &&
+                    (currentState == ConnectionState.CONNECTING ||
+                        currentState == ConnectionState.NEGOTIATING ||
+                        currentState == ConnectionState.STREAMING)
+                ) {
+                    addLog("Ignored SOURCE_READY from $sourceIp while active session exists with $currentPeer")
+                } else {
+                    addLog(">>> [MS-MICE] Source Ready received from '$friendlyName' ($sourceIp:$sourceRtspPort)! Connecting RTSP Client...")
+                    activePeerIp = sourceIp
+                    _connectionState.value = ConnectionState.CONNECTING
+                    updateNotification()
+                    rtspServer.connectAsClient(sourceIp, sourceRtspPort)
+                }
             },
-            onStopProjection = {
-                addLog(">>> [MS-MICE] STOP_PROJECTION received from Source! Stopping stream...")
-                disconnectSession()
+            onStopProjection = { sourceIp ->
+                val currentPeer = activePeerIp
+                if (currentPeer != null && currentPeer != sourceIp) {
+                    addLog("Ignored STOP_PROJECTION from $sourceIp (active peer is $currentPeer)")
+                } else {
+                    addLog(">>> [MS-MICE] STOP_PROJECTION received from Source! Stopping stream...")
+                    disconnectSession()
+                }
             },
             onLog = { logMsg ->
                 addLog(logMsg)
@@ -546,6 +578,11 @@ class SecondScreenService : Service() {
             return
         }
         addLog("Disconnecting streaming session...")
+        reconnectJob?.cancel()
+        reconnectJob = null
+        activePeerIp = null
+        // Transition out of STREAMING/INTERRUPTED BEFORE stopping rtspServer so onStreamStopped() does not trigger auto-reconnect
+        _connectionState.value = ConnectionState.DISCOVERING
         try {
             uibcManager.disconnect()
         } catch (_: Exception) {}
@@ -555,7 +592,6 @@ class SecondScreenService : Service() {
         rtspServer.stop()
         rtpReceiver.stop()
         videoDecoder.releaseCodec()
-        _connectionState.value = ConnectionState.DISCOVERING
         restartActiveMode()
         updateNotification()
     }
@@ -585,10 +621,12 @@ class SecondScreenService : Service() {
     }
 
     fun addLog(msg: String) {
-        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val time = LocalTime.now().format(logTimeFormatter)
         val entry = "[$time] $msg"
-        _eventLogs.value = listOf(entry) + _eventLogs.value.take(49)
-        Log.w(TAG, msg)
+        _eventLogs.update { current -> listOf(entry) + current.take(49) }
+        if (BuildConfig.DEBUG) {
+            Log.w(TAG, msg)
+        }
     }
 
     fun clearLogs() {

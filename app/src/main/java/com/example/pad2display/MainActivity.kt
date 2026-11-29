@@ -30,7 +30,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         p2pController = P2pDiagnosticsController(this)
-        Log.i(logTag, "SecondScreen modern UI activity started.")
+        if (BuildConfig.DEBUG) {
+            Log.i(logTag, "SecondScreen modern UI activity started.")
+        }
 
         // Start Foreground Service so mirroring session survives activity recreation and backgrounding
         SecondScreenService.start(this)

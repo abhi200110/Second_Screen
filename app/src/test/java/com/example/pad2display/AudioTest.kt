@@ -215,4 +215,62 @@ class AudioTest {
         assertEquals(-1, demuxer.videoPid)
         assertEquals(-1, demuxer.pmtPid)
     }
+
+    @Test
+    fun testTsDemuxerBoundsAndBufferCap() {
+        var videoUnits = 0
+        val demuxer = TsDemuxer(
+            onVideoAccessUnit = { _, _, _ -> videoUnits++ },
+            onAudioAccessUnit = { _, _, _, _ -> }
+        )
+
+        val small = ByteArray(188)
+        // Out-of-bounds offset/length must safely no-op without throwing
+        demuxer.processRtpPayload(small, -1, 188)
+        demuxer.processRtpPayload(small, 10, 188)
+        assertEquals(0, videoUnits)
+
+        // Identify video PID 0x1011 via initial PUST packet
+        val pid = 0x1011
+        val initPkt = ByteArray(188)
+        initPkt[0] = 0x47
+        initPkt[1] = (0x40 or ((pid shr 8) and 0x1F)).toByte()
+        initPkt[2] = (pid and 0xFF).toByte()
+        initPkt[3] = 0x10
+        initPkt[4] = 0x00; initPkt[5] = 0x00; initPkt[6] = 0x01; initPkt[7] = 0xE0.toByte()
+        demuxer.processRtpPayload(initPkt, 0, 188)
+
+        // Feed > MAX_VIDEO_FRAME_BYTES of continuation packets (PUST=0) without a flush
+        val contPkt = ByteArray(188)
+        contPkt[0] = 0x47
+        contPkt[1] = ((pid shr 8) and 0x1F).toByte() // PUST=0
+        contPkt[2] = (pid and 0xFF).toByte()
+        contPkt[3] = 0x10
+        val packetsNeeded = (TsDemuxer.MAX_VIDEO_FRAME_BYTES / 184) + 5
+        for (i in 0 until packetsNeeded) {
+            demuxer.processRtpPayload(contPkt, 0, 188)
+        }
+
+        // Next PUST=1 flushes only what remained after the safety cap reset (well below MAX_VIDEO_FRAME_BYTES)
+        var lastUnitLen = -1
+        val capDemuxer = TsDemuxer(
+            onVideoAccessUnit = { _, len, _ -> lastUnitLen = len },
+            onAudioAccessUnit = { _, _, _, _ -> }
+        )
+        capDemuxer.processRtpPayload(initPkt, 0, 188)
+        for (i in 0 until packetsNeeded) {
+            capDemuxer.processRtpPayload(contPkt, 0, 188)
+        }
+        capDemuxer.processRtpPayload(initPkt, 0, 188)
+        assertTrue("Video frame size must remain bounded below cap", lastUnitLen in 0..TsDemuxer.MAX_VIDEO_FRAME_BYTES)
+    }
+
+    @Test
+    fun testAudioPlayerStartStopLifecycleSafe() {
+        val player = com.example.pad2display.media.AudioPlayer()
+        player.start()
+        player.feedAudioData(byteArrayOf(0xFF.toByte(), 0xF1.toByte(), 0x4C, 0x80.toByte(), 0x01, 0x1F, 0xFC.toByte()), 7, 1000L, true)
+        player.stop()
+        player.release()
+    }
 }

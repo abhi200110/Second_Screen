@@ -1,9 +1,12 @@
 package com.example.pad2display.uibc
 
 import android.util.Log
+import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,8 +54,9 @@ data class UibcState(
 class UibcManager(
     private val onLog: (String) -> Unit = {}
 ) {
-    private val managerScope = CoroutineScope(Dispatchers.IO + Job())
+    private val managerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var connectionJob: Job? = null
+    @Volatile
     private var activeSocket: Socket? = null
 
     // Event queue for outgoing binary UIBC frames
@@ -254,6 +258,8 @@ class UibcManager(
                         break
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log("UIBC channel error: ${e.message}")
             } finally {
@@ -320,7 +326,9 @@ class UibcManager(
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to build stylus UIBC packet: ${e.message}", e)
+            if (BuildConfig.DEBUG) {
+                Log.e(TAG, "Failed to build stylus UIBC packet: ${e.message}", e)
+            }
         }
     }
 
@@ -353,11 +361,15 @@ class UibcManager(
                 val toolType = if (primary.isStylus) "Stylus" else "Touch"
                 val state = if (isDown) "DOWN" else "UP"
                 _lastEventInfo.value = "$state $toolType (${primary.x}, ${primary.y})"
-                Log.d(TAG, "UIBC touch event sent: $_lastEventInfo.value")
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "UIBC touch event sent: $_lastEventInfo.value")
+                }
                 updateState()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to build UIBC packet: ${e.message}", e)
+            if (BuildConfig.DEBUG) {
+                Log.e(TAG, "Failed to build UIBC packet: ${e.message}", e)
+            }
         }
     }
 
@@ -420,7 +432,9 @@ class UibcManager(
             _lastEventInfo.value = "$action 0x${keyCode.toString(16).uppercase()}"
             updateState()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to build UIBC key packet: ${e.message}", e)
+            if (BuildConfig.DEBUG) {
+                Log.e(TAG, "Failed to build UIBC key packet: ${e.message}", e)
+            }
         }
     }
 
@@ -507,8 +521,15 @@ class UibcManager(
         return null
     }
 
+    fun release() {
+        disconnect()
+        managerScope.coroutineContext[Job]?.cancel()
+    }
+
     private fun log(message: String) {
-        Log.w(TAG, message)
+        if (BuildConfig.DEBUG) {
+            Log.w(TAG, message)
+        }
         onLog("[UIBC] $message")
     }
 }
