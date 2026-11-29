@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.util.Log
+import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -173,7 +174,9 @@ class NetworkMonitor(
     }
 
     private fun log(message: String) {
-        Log.i(TAG, message)
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, message)
+        }
         onLog("[NetworkMonitor] $message")
     }
 }

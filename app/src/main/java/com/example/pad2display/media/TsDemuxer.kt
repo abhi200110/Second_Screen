@@ -1,6 +1,7 @@
 package com.example.pad2display.media
 
 import android.util.Log
+import com.example.pad2display.BuildConfig
 import java.io.ByteArrayOutputStream
 
 /**
@@ -32,6 +33,11 @@ class TsDemuxer(
     private val videoBuffer = ByteArrayOutputStream(256 * 1024)
     private val audioBuffer = ByteArrayOutputStream(8 * 1024)
 
+    companion object {
+        const val MAX_VIDEO_FRAME_BYTES = 4 * 1024 * 1024 // 4 MB safety cap per access unit
+        const val MAX_AUDIO_FRAME_BYTES = 64 * 1024       // 64 KB safety cap per audio unit
+    }
+
     private var currentVideoPtsUs: Long = 0
     private var currentAudioPtsUs: Long = 0
 
@@ -54,6 +60,9 @@ class TsDemuxer(
      */
     @Synchronized
     fun processRtpPayload(payload: ByteArray, offset: Int, length: Int) {
+        if (offset < 0 || length < 0 || offset + length > payload.size) {
+            return
+        }
         var pos = offset
         val end = offset + length
 
@@ -120,7 +129,9 @@ class TsDemuxer(
                 if (streamId in 0xE0..0xEF) {
                     if (videoPid != pid) {
                         videoPid = pid
-                        Log.i("TsDemuxer", "Discovered Video Stream PID: 0x${pid.toString(16).uppercase()} ($pid)")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "Discovered Video Stream PID: 0x${pid.toString(16).uppercase()} ($pid)")
+                        }
                     }
                 }
                 // Audio PES stream IDs: 0xC0..0xDF (MPEG/AAC) or 0xBD (LPCM / Private Stream 1)
@@ -128,7 +139,9 @@ class TsDemuxer(
                     if (audioPid != pid) {
                         audioPid = pid
                         isAudioAac = streamId != 0xBD
-                        Log.i("TsDemuxer", "Discovered Audio Stream PID: 0x${pid.toString(16).uppercase()} ($pid), streamId: 0x${streamId.toString(16).uppercase()}, isAac=$isAudioAac")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "Discovered Audio Stream PID: 0x${pid.toString(16).uppercase()} ($pid), streamId: 0x${streamId.toString(16).uppercase()}, isAac=$isAudioAac")
+                        }
                     }
                 }
             }
@@ -151,8 +164,12 @@ class TsDemuxer(
         if (payloadUnitStart) {
             flushVideoFrame()
 
-            // Parse PES header
-            if (payloadLen >= 9) {
+            // Parse PES header only if valid PES start code prefix (00 00 01) is present
+            if (payloadLen >= 9 &&
+                data[payloadStart] == 0x00.toByte() &&
+                data[payloadStart + 1] == 0x00.toByte() &&
+                data[payloadStart + 2] == 0x01.toByte()
+            ) {
                 val pesHeaderDataLen = data[payloadStart + 8].toInt() and 0xFF
                 val pesHeaderTotal = 9 + pesHeaderDataLen
 
@@ -162,11 +179,11 @@ class TsDemuxer(
                 val esStart = payloadStart + pesHeaderTotal
                 if (esStart < packetEnd) {
                     val esLen = packetEnd - esStart
-                    videoBuffer.write(data, esStart, esLen)
+                    appendBounded(videoBuffer, data, esStart, esLen, MAX_VIDEO_FRAME_BYTES)
                 }
             }
         } else {
-            videoBuffer.write(data, payloadStart, payloadLen)
+            appendBounded(videoBuffer, data, payloadStart, payloadLen, MAX_VIDEO_FRAME_BYTES)
         }
     }
 
@@ -174,7 +191,11 @@ class TsDemuxer(
         if (payloadUnitStart) {
             flushAudioFrame()
 
-            if (payloadLen >= 9) {
+            if (payloadLen >= 9 &&
+                data[payloadStart] == 0x00.toByte() &&
+                data[payloadStart + 1] == 0x00.toByte() &&
+                data[payloadStart + 2] == 0x01.toByte()
+            ) {
                 val pesHeaderDataLen = data[payloadStart + 8].toInt() and 0xFF
                 val pesHeaderTotal = 9 + pesHeaderDataLen
 
@@ -183,12 +204,30 @@ class TsDemuxer(
                 val esStart = payloadStart + pesHeaderTotal
                 if (esStart < packetEnd) {
                     val esLen = packetEnd - esStart
-                    audioBuffer.write(data, esStart, esLen)
+                    appendBounded(audioBuffer, data, esStart, esLen, MAX_AUDIO_FRAME_BYTES)
                 }
             }
         } else {
-            audioBuffer.write(data, payloadStart, payloadLen)
+            appendBounded(audioBuffer, data, payloadStart, payloadLen, MAX_AUDIO_FRAME_BYTES)
         }
+    }
+
+    private fun appendBounded(
+        buffer: ByteArrayOutputStream,
+        data: ByteArray,
+        offset: Int,
+        len: Int,
+        maxBytes: Int
+    ) {
+        if (len <= 0) return
+        if (buffer.size() + len > maxBytes) {
+            if (BuildConfig.DEBUG) {
+                Log.w("TsDemuxer", "Access unit exceeded $maxBytes bytes; dropping incomplete frame")
+            }
+            buffer.reset()
+            return
+        }
+        buffer.write(data, offset, len)
     }
 
     private fun flushVideoFrame() {
@@ -232,7 +271,9 @@ class TsDemuxer(
             if (programNum != 0) {
                 if (pmtPid != pid) {
                     pmtPid = pid
-                    Log.i("TsDemuxer", "Discovered PMT PID: 0x${pid.toString(16).uppercase()} ($pid) for Program $programNum")
+                    if (BuildConfig.DEBUG) {
+                        Log.i("TsDemuxer", "Discovered PMT PID: 0x${pid.toString(16).uppercase()} ($pid) for Program $programNum")
+                    }
                 }
                 break
             }
@@ -250,7 +291,7 @@ class TsDemuxer(
             pos += 1 + pointerField
         }
 
-        if (pos + 12 >= offset + length) return
+        if (pos + 12 > offset + length) return
         val tableId = data[pos].toInt() and 0xFF
         if (tableId != 0x02) return // Table ID must be 0x02 for PMT
 
@@ -271,7 +312,9 @@ class TsDemuxer(
                     if (videoPid != elementaryPid || isVideoHevc) {
                         videoPid = elementaryPid
                         isVideoHevc = false
-                        Log.i("TsDemuxer", "PMT: Identified H.264/AVC Video PID 0x${elementaryPid.toString(16).uppercase()}")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "PMT: Identified H.264/AVC Video PID 0x${elementaryPid.toString(16).uppercase()}")
+                        }
                         onVideoCodecChanged?.invoke(false)
                     }
                 }
@@ -280,7 +323,9 @@ class TsDemuxer(
                     if (videoPid != elementaryPid || !isVideoHevc) {
                         videoPid = elementaryPid
                         isVideoHevc = true
-                        Log.i("TsDemuxer", "PMT: Identified H.265/HEVC Video PID 0x${elementaryPid.toString(16).uppercase()}")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "PMT: Identified H.265/HEVC Video PID 0x${elementaryPid.toString(16).uppercase()}")
+                        }
                         onVideoCodecChanged?.invoke(true)
                     }
                 }
@@ -289,7 +334,9 @@ class TsDemuxer(
                     if (audioPid != elementaryPid) {
                         audioPid = elementaryPid
                         isAudioAac = true
-                        Log.i("TsDemuxer", "PMT: Identified AAC Audio PID 0x${elementaryPid.toString(16).uppercase()} (Stream Type: 0x${streamType.toString(16).uppercase()})")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "PMT: Identified AAC Audio PID 0x${elementaryPid.toString(16).uppercase()} (Stream Type: 0x${streamType.toString(16).uppercase()})")
+                        }
                     }
                 }
                 // LPCM Audio (Wi-Fi Display / Blu-ray)
@@ -297,7 +344,9 @@ class TsDemuxer(
                     if (audioPid != elementaryPid) {
                         audioPid = elementaryPid
                         isAudioAac = false
-                        Log.i("TsDemuxer", "PMT: Identified LPCM Audio PID 0x${elementaryPid.toString(16).uppercase()}")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "PMT: Identified LPCM Audio PID 0x${elementaryPid.toString(16).uppercase()}")
+                        }
                     }
                 }
                 // MPEG-1/2 Audio or AC3
@@ -305,7 +354,9 @@ class TsDemuxer(
                     if (audioPid != elementaryPid) {
                         audioPid = elementaryPid
                         isAudioAac = false
-                        Log.i("TsDemuxer", "PMT: Identified Audio PID 0x${elementaryPid.toString(16).uppercase()} (Stream Type: 0x${streamType.toString(16).uppercase()})")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("TsDemuxer", "PMT: Identified Audio PID 0x${elementaryPid.toString(16).uppercase()} (Stream Type: 0x${streamType.toString(16).uppercase()})")
+                        }
                     }
                 }
             }

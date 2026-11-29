@@ -1,9 +1,12 @@
 package com.example.pad2display.media
 
 import android.util.Log
+import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,11 +32,13 @@ class RtpReceiver(
     private val port: Int = DEFAULT_RTP_PORT,
     private val onLog: (String) -> Unit = {}
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    @Volatile
     private var socket: DatagramSocket? = null
     private var receiveJob: Job? = null
 
     var onDataPacket: ((data: ByteArray, offset: Int, length: Int) -> Unit)? = null
+    @Volatile
     var expectedSenderIp: String? = null
 
     private val _stats = MutableStateFlow(RtpReceiverStats(boundPort = port))
@@ -79,7 +84,7 @@ class RtpReceiver(
 
                     // Sender IP authorization: drop unauthorized packets on shared LANs
                     val authorizedIp = expectedSenderIp
-                    if (authorizedIp != null && senderIp != null && senderIp != authorizedIp) {
+                    if (authorizedIp != null && senderIp != authorizedIp) {
                         continue
                     }
 
@@ -105,6 +110,8 @@ class RtpReceiver(
                         windowTime = now
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (isActive) {
                     log("RTP Receiver exception: ${e.message}")
@@ -130,9 +137,16 @@ class RtpReceiver(
         log("RTP Receiver stopped")
     }
 
+    fun release() {
+        stop()
+        scope.coroutineContext[Job]?.cancel()
+    }
+
     private fun log(msg: String) {
-        Log.i(TAG, msg)
-        println("[RTP Receiver] $msg")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, msg)
+            println("[RTP Receiver] $msg")
+        }
         onLog("[RTP] $msg")
     }
 }

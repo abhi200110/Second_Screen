@@ -6,6 +6,7 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -201,8 +202,10 @@ class MiceDiscoveryService(
     }
 
     private fun log(msg: String) {
-        Log.i(TAG, msg)
-        println("[MS-MICE Discovery] $msg")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, msg)
+            println("[MS-MICE Discovery] $msg")
+        }
         onLog("[MICE Discovery] $msg")
     }
 }

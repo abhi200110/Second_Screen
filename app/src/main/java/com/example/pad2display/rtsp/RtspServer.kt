@@ -3,10 +3,13 @@ package com.example.pad2display.rtsp
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
+import com.example.pad2display.BuildConfig
 import com.example.pad2display.media.DEFAULT_RTP_PORT
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,8 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -23,6 +26,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "RtspEngine"
@@ -48,10 +52,12 @@ class RtspServer(
     private val onStreamStopped: () -> Unit = {},
     private val onLog: (String) -> Unit = {}
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    @Volatile
     private var serverSocket: ServerSocket? = null
     private var serverJob: Job? = null
     private var clientJob: Job? = null
+    @Volatile
     private var activeSocket: Socket? = null
 
     private val _engineState = MutableStateFlow(RtspEngineState(boundPort = defaultPort))
@@ -61,7 +67,9 @@ class RtspServer(
         com.example.pad2display.media.ResolutionPreference.FHD_1080P
 
     private val sinkCSeq = AtomicInteger(1)
+    @Volatile
     private var currentPresentationUrl = ""
+    @Volatile
     private var currentSessionId = ""
     @Volatile
     private var activeWriter: OutputStreamWriter? = null
@@ -106,14 +114,20 @@ class RtspServer(
         }
         scope.launch {
             try {
-                synchronized(writer) {
-                    writer.write(req)
-                    writer.flush()
-                }
+                sendMessage(writer, req)
                 log(">>> Dispatched IDR Keyframe Request (wfd_idr_request) to Windows Source (CSeq: $cseq)")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log("Failed to send IDR request: ${e.message}")
             }
+        }
+    }
+
+    private fun sendMessage(writer: OutputStreamWriter, payload: String) {
+        synchronized(writer) {
+            writer.write(payload)
+            writer.flush()
         }
     }
 
@@ -134,11 +148,10 @@ class RtspServer(
                     append("\r\n")
                 }
                 try {
-                    synchronized(writer) {
-                        writer.write(req)
-                        writer.flush()
-                    }
+                    sendMessage(writer, req)
                     log(">>> Dispatched M16 Keep-Alive probe to Windows Source (CSeq: $cseq)")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log("Keep-alive dispatch error: ${e.message}")
                 }
@@ -201,15 +214,25 @@ class RtspServer(
                         break
                     }
                     log("Accepted RTSP connection from ${clientSocket.remoteSocketAddress}")
+                    val previous = activeSocket
                     activeSocket = clientSocket
+                    if (previous != null && previous !== clientSocket) {
+                        try {
+                            previous.close()
+                        } catch (_: Exception) {}
+                    }
                     launch {
                         try {
                             handleSession(clientSocket, isClient = false)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             log("RTSP Session error: ${e.message}")
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (isActive) {
                     log("RTSP Server error: ${e.message}")
@@ -301,6 +324,9 @@ class RtspServer(
                     connected = true
                     log(">>> RTSP Client CONNECTED to Windows Source at $sourceIp:$sourceRtspPort on attempt $attempt!")
                     break
+                } catch (e: CancellationException) {
+                    try { s.close() } catch (_: Exception) {}
+                    throw e
                 } catch (e: Exception) {
                     try {
                         s.close()
@@ -396,8 +422,46 @@ class RtspServer(
             sessionId = "None",
             presentationUrl = "None"
         )
+        currentSessionId = ""
+        currentPresentationUrl = ""
+        negotiatedUibcPort = null
         onStreamStopped()
         log("RTSP Engine stopped")
+    }
+
+    fun release() {
+        stop()
+        scope.coroutineContext[Job]?.cancel()
+    }
+
+    private fun readRtspLine(input: BufferedInputStream, maxBytes: Int = 2048): String? {
+        val lineBuf = ByteArrayOutputStream(128)
+        var b = input.read()
+        if (b == -1) return null
+        while (b != -1) {
+            if (b == '\n'.code) {
+                break
+            }
+            if (b != '\r'.code) {
+                if (lineBuf.size() >= maxBytes) {
+                    throw IllegalArgumentException("RTSP header line exceeded $maxBytes bytes")
+                }
+                lineBuf.write(b)
+            }
+            b = input.read()
+        }
+        return lineBuf.toString(Charsets.UTF_8.name())
+    }
+
+    private fun readExactBytes(input: BufferedInputStream, count: Int): ByteArray {
+        val out = ByteArray(count)
+        var readTotal = 0
+        while (readTotal < count) {
+            val n = input.read(out, readTotal, count - readTotal)
+            if (n < 0) break
+            readTotal += n
+        }
+        return if (readTotal == count) out else out.copyOf(readTotal)
     }
 
     private suspend fun handleSession(socket: Socket, isClient: Boolean) = withContext(Dispatchers.IO) {
@@ -410,7 +474,7 @@ class RtspServer(
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = 30000 // 30-second timeout for keep-alive/inactivity detection
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            val input = BufferedInputStream(socket.getInputStream())
             val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
             activeWriter = writer
             activeRemoteIp = remoteIp
@@ -429,10 +493,7 @@ class RtspServer(
                         val cseq = sinkCSeq.getAndIncrement()
                         val m1 = "OPTIONS * RTSP/1.0\r\nCSeq: $cseq\r\nRequire: org.wfa.wfd1.0\r\n\r\n"
                         try {
-                            synchronized(writer) {
-                                writer.write(m1)
-                                writer.flush()
-                            }
+                            sendMessage(writer, m1)
                             log("Sent proactive M1 (OPTIONS) to Source:\n$m1")
                         } catch (_: Exception) {}
                     }
@@ -443,9 +504,12 @@ class RtspServer(
                 val lines = mutableListOf<String>()
                 var line: String?
 
-                // Read RTSP header lines
-                while (reader.readLine().also { line = it } != null) {
+                // Read RTSP header lines with line-count bound (max 64) to prevent header-flood DoS
+                while (readRtspLine(input).also { line = it } != null) {
                     if (line!!.isEmpty()) break
+                    if (lines.size >= 64) {
+                        throw IllegalArgumentException("RTSP header count exceeded 64 lines")
+                    }
                     lines.add(line!!)
                 }
 
@@ -468,14 +532,8 @@ class RtspServer(
                 }
 
                 val body = if (contentLength > 0) {
-                    val bodyChars = CharArray(contentLength)
-                    var readTotal = 0
-                    while (readTotal < contentLength) {
-                        val count = reader.read(bodyChars, readTotal, contentLength - readTotal)
-                        if (count < 0) break
-                        readTotal += count
-                    }
-                    String(bodyChars, 0, readTotal)
+                    val bodyBytes = readExactBytes(input, contentLength)
+                    String(bodyBytes, Charsets.UTF_8)
                 } else ""
 
                 if (body.isNotEmpty()) {
@@ -495,30 +553,36 @@ class RtspServer(
                     // Incoming Request from Source (e.g. M1, M3, M4, M5, M16 Keep-Alive, TEARDOWN)
                     val response = handleRtspRequest(lines, body, writer, remoteIp)
                     if (response != null) {
-                        synchronized(writer) {
-                            writer.write(response)
-                            writer.flush()
-                        }
+                        sendMessage(writer, response)
                         log("Sent response to $remoteAddr:\n$response")
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log("Session with $remoteAddr error: ${e.message}")
         } finally {
             fallbackM1Job?.cancel()
-            keepAliveJob?.cancel()
-            keepAliveJob = null
-            negotiatedUibcPort = null
-            activeWriter = null
             try {
                 socket.close()
             } catch (_: Exception) {}
-            _engineState.value = _engineState.value.copy(
-                isConnected = false,
-                isStreaming = false
-            )
-            onStreamStopped()
+            if (activeSocket === socket) {
+                keepAliveJob?.cancel()
+                keepAliveJob = null
+                negotiatedUibcPort = null
+                currentSessionId = ""
+                currentPresentationUrl = ""
+                activeWriter = null
+                activeSocket = null
+                _engineState.value = _engineState.value.copy(
+                    isConnected = false,
+                    isStreaming = false,
+                    sessionId = "None",
+                    presentationUrl = "None"
+                )
+                onStreamStopped()
+            }
             log("Session disconnected: $remoteAddr")
         }
     }
@@ -540,15 +604,20 @@ class RtspServer(
         // Sanitize CSeq to prevent CRLF injection and response splitting
         val cSeq = rawCSeq.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(32).ifEmpty { "1" }
 
-        // Extract presentation URL if present in request or body
-        if (uri.startsWith("rtsp://", ignoreCase = true)) {
+        // Extract presentation URL if present in request or body (only accept if host matches peer remoteIp)
+        if (uri.startsWith("rtsp://", ignoreCase = true) && isAllowedPresentationUrl(uri, remoteIp)) {
             currentPresentationUrl = uri
             _engineState.value = _engineState.value.copy(presentationUrl = uri)
         }
         val urlMatch = Regex("wfd_presentation_URL:\\s*(rtsp://[^\\s]+)").find(body)
         if (urlMatch != null) {
-            currentPresentationUrl = urlMatch.groupValues[1]
-            _engineState.value = _engineState.value.copy(presentationUrl = currentPresentationUrl)
+            val candidateUrl = urlMatch.groupValues[1]
+            if (isAllowedPresentationUrl(candidateUrl, remoteIp)) {
+                currentPresentationUrl = candidateUrl
+                _engineState.value = _engineState.value.copy(presentationUrl = currentPresentationUrl)
+            } else {
+                log("Ignored wfd_presentation_URL with mismatched host: $candidateUrl (expected $remoteIp)")
+            }
         }
 
         return when (method) {
@@ -564,8 +633,7 @@ class RtspServer(
                 }
 
                 // Send 200 OK response to M1 first
-                writer.write(m1Response)
-                writer.flush()
+                sendMessage(writer, m1Response)
                 log("Sent M1 Response (200 OK) to Source")
 
                 // Stage 4 / M2: Sink sends its own OPTIONS request to Source
@@ -577,8 +645,7 @@ class RtspServer(
                     append("Require: org.wfa.wfd1.0\r\n")
                     append("\r\n")
                 }
-                writer.write(m2Request)
-                writer.flush()
+                sendMessage(writer, m2Request)
                 log(">>> Sent M2 (OPTIONS) to Source:\n$m2Request")
 
                 null // Already sent response + M2 directly via writer
@@ -627,15 +694,20 @@ class RtspServer(
                     log(">>> Received UIBC parameter in SET_PARAMETER:\n${body.trim()}")
                     val portMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(body)
                     if (portMatch != null) {
-                        negotiatedUibcPort = portMatch.groupValues[1].toIntOrNull()
-                        log(">>> Detected UIBC port in SET_PARAMETER: $negotiatedUibcPort")
+                        val candidatePort = portMatch.groupValues[1].toIntOrNull()
+                        if (candidatePort != null && candidatePort in 1..65535) {
+                            negotiatedUibcPort = candidatePort
+                            log(">>> Detected UIBC port in SET_PARAMETER: $negotiatedUibcPort")
+                        } else {
+                            log("Ignored out-of-range UIBC port in SET_PARAMETER: $candidatePort")
+                        }
                     }
                     val isEnable = Regex("wfd_uibc_setting:\\s*enable", RegexOption.IGNORE_CASE).containsMatchIn(body) ||
-                            (negotiatedUibcPort != null && negotiatedUibcPort!! > 0 && !Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body))
+                            (negotiatedUibcPort != null && negotiatedUibcPort!! in 1..65535 && !Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body))
                     val isDisable = Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body)
 
                     val targetPort = negotiatedUibcPort
-                    if (isEnable && targetPort != null && targetPort > 0) {
+                    if (isEnable && targetPort != null && targetPort in 1..65535) {
                         log(">>> UIBC Enabled by Source on port $targetPort! Triggering UIBC connection to $remoteIp:$targetPort...")
                         onUibcNegotiated?.invoke(remoteIp, targetPort)
                     } else if (isDisable) {
@@ -660,8 +732,7 @@ class RtspServer(
                 if (isTriggerSetup) {
                     log(">>> Stage 6 Complete: Received wfd_trigger_method: SETUP! Sending 200 OK, then launching M6 (SETUP)...")
                     // Flush 200 OK response first
-                    writer.write(okResponse)
-                    writer.flush()
+                    sendMessage(writer, okResponse)
 
                     // Immediately fire Stage 7: M6 (SETUP)
                     scope.launch {
@@ -771,8 +842,7 @@ class RtspServer(
             append("Transport: RTP/AVP/UDP;unicast;client_port=$rtpPort\r\n")
             append("\r\n")
         }
-        writer.write(m6)
-        writer.flush()
+        sendMessage(writer, m6)
         log(">>> Dispatched M6 (SETUP):\n$m6")
     }
 
@@ -789,9 +859,17 @@ class RtspServer(
             append("Session: $currentSessionId\r\n")
             append("\r\n")
         }
-        writer.write(m7)
-        writer.flush()
+        sendMessage(writer, m7)
         log(">>> Dispatched M7 (PLAY):\n$m7")
+    }
+
+    private fun isAllowedPresentationUrl(url: String, remoteIp: String): Boolean {
+        return try {
+            val host = URI(url).host ?: return false
+            host.equals(remoteIp, ignoreCase = true) || host == "localhost" || host == "127.0.0.1"
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun resolveStreamUrl(remoteIp: String): String {
@@ -842,8 +920,10 @@ class RtspServer(
     }
 
     private fun log(message: String) {
-        Log.w(TAG, message)
-        println("[RtspEngine] $message")
+        if (BuildConfig.DEBUG) {
+            Log.w(TAG, message)
+            println("[RtspEngine] $message")
+        }
         onLog("[RTSP] $message")
     }
 }

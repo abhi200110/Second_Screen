@@ -4,9 +4,12 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import android.util.Log
 import android.view.Surface
+import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,12 +47,16 @@ enum class VideoCodecType(
 class VideoDecoder(
     private val onLog: (String) -> Unit = {}
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    @Volatile
     private var codec: MediaCodec? = null
+    @Volatile
     private var renderSurface: Surface? = null
     private var outputJob: Job? = null
     private var inputJob: Job? = null
+    @Volatile
     private var isConfigured = false
+    @Volatile
     private var framesRendered = 0L
 
     val framesRenderedCount: Long
@@ -209,6 +216,8 @@ class VideoDecoder(
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         // Codec flush or reset in progress
                     }
@@ -261,6 +270,8 @@ class VideoDecoder(
                             lastRenderTime = System.currentTimeMillis()
                             onRequestKeyframe?.invoke()
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         // Buffer loop exception during codec stop/reset
                     }
@@ -379,6 +390,11 @@ class VideoDecoder(
         log("Hardware Video Decoder released")
     }
 
+    fun release() {
+        releaseCodec()
+        scope.coroutineContext[Job]?.cancel()
+    }
+
     /**
      * Parse NAL units from Annex-B elementary stream.
      * For AVC (H.264), NAL type is (byte0 & 0x1F).
@@ -466,7 +482,9 @@ class VideoDecoder(
     }
 
     private fun log(msg: String) {
-        Log.w(TAG, msg)
+        if (BuildConfig.DEBUG) {
+            Log.w(TAG, msg)
+        }
         onLog("[Decoder] $msg")
     }
 }
