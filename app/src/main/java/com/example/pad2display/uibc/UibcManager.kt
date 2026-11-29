@@ -2,6 +2,7 @@ package com.example.pad2display.uibc
 
 import android.util.Log
 import com.example.pad2display.BuildConfig
+import com.example.pad2display.service.NetworkMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,10 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.OutputStream
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
 
@@ -189,7 +187,7 @@ class UibcManager(
                     s.reuseAddress = true
                     s.soTimeout = 15000
 
-                    val localAddr = findLocalAddressForDestination(remoteIp)
+                    val localAddr = NetworkMonitor.findLocalAddressForDestination(remoteIp)
                     if (localAddr != null) {
                         try {
                             s.bind(InetSocketAddress(localAddr, 0))
@@ -224,6 +222,9 @@ class UibcManager(
                         log("Notice: Error sending HID descriptor: ${e.message}")
                     }
                     break
+                } catch (e: CancellationException) {
+                    try { s.close() } catch (_: Exception) {}
+                    throw e
                 } catch (e: Exception) {
                     try {
                         s.close()
@@ -479,46 +480,6 @@ class UibcManager(
         activeSocket = null
         _isUibcConnected.value = false
         updateState()
-    }
-
-    /**
-     * Finds local network interface IP sharing the subnet with destIp (essential for Wi-Fi Direct p2p0 routing).
-     */
-    private fun findLocalAddressForDestination(destIp: String): InetAddress? {
-        try {
-            val destParts = destIp.split(".").mapNotNull { it.toIntOrNull() }
-            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: return null
-
-            // 1. Check for exact /24 subnet match (e.g. 192.168.137.x or 192.168.0.x)
-            for (intf in interfaces) {
-                if (!intf.isUp || intf.isLoopback) continue
-                for (addr in intf.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        val localParts = addr.hostAddress?.split(".")?.mapNotNull { it.toIntOrNull() } ?: emptyList()
-                        if (localParts.size >= 3 && destParts.size >= 3 &&
-                            localParts[0] == destParts[0] &&
-                            localParts[1] == destParts[1] &&
-                            localParts[2] == destParts[2]
-                        ) {
-                            return addr
-                        }
-                    }
-                }
-            }
-
-            // 2. Check for any interface whose name contains "p2p"
-            for (intf in interfaces) {
-                if (!intf.isUp || intf.isLoopback) continue
-                if (intf.name.contains("p2p", ignoreCase = true)) {
-                    for (addr in intf.inetAddresses) {
-                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            return addr
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-        return null
     }
 
     fun release() {

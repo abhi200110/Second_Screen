@@ -33,7 +33,8 @@ data class P2pDiagnosticData(
     val peers: List<P2pPeerData>,
     val connectionInfoSummary: String,
     val groupInfoSummary: String,
-    val wfdFrameworkInspection: WfdFrameworkInspectionData
+    val wfdFrameworkInspection: WfdFrameworkInspectionData,
+    val isWfdBeaconActive: Boolean = false
 )
 
 data class P2pPeerData(
@@ -122,11 +123,13 @@ class P2pDiagnosticsController(private val context: Context) {
                 WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
                     val thisDevice = intent.getParcelableExtra<WifiP2pDevice>(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE)
                     if (thisDevice != null) {
+                        val wfdEnabled = inspectDeviceWfdEnabled(thisDevice)
                         updateState {
                             copy(
                                 thisDeviceName = thisDevice.deviceName,
                                 thisDeviceAddress = thisDevice.deviceAddress,
-                                thisDeviceStatus = getDeviceStatusString(thisDevice.status)
+                                thisDeviceStatus = getDeviceStatusString(thisDevice.status),
+                                isWfdBeaconActive = wfdEnabled ?: isWfdBeaconActive
                             )
                         }
                     }
@@ -221,6 +224,29 @@ class P2pDiagnosticsController(private val context: Context) {
         }) ?: onResult(false, "WifiP2pManager is unavailable")
     }
 
+    /**
+     * Stops any stale P2P peer scan and initiates a fresh discoverPeers() burst
+     * so Windows Win + K immediately receives probe responses.
+     */
+    @SuppressLint("MissingPermission")
+    fun forceRestartDiscovery(onResult: (Boolean, String) -> Unit) {
+        val ch = channel ?: return onResult(false, "Channel is null")
+        val mgr = p2pManager ?: return onResult(false, "WifiP2pManager is unavailable")
+        try {
+            mgr.stopPeerDiscovery(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    startDiscovery(onResult)
+                }
+
+                override fun onFailure(reasonCode: Int) {
+                    startDiscovery(onResult)
+                }
+            })
+        } catch (_: Exception) {
+            startDiscovery(onResult)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun requestPeers() {
         val ch = channel ?: return
@@ -287,16 +313,55 @@ class P2pDiagnosticsController(private val context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun refreshDiagnostics() {
         requestPeers()
         requestConnectionInfo()
         requestGroupInfo()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val ch = channel
+            if (ch != null) {
+                try {
+                    p2pManager?.requestDeviceInfo(ch) { device ->
+                        if (device != null) {
+                            val wfdEnabled = inspectDeviceWfdEnabled(device)
+                            updateState {
+                                copy(
+                                    thisDeviceName = device.deviceName ?: thisDeviceName,
+                                    thisDeviceAddress = device.deviceAddress ?: thisDeviceAddress,
+                                    thisDeviceStatus = getDeviceStatusString(device.status),
+                                    isWfdBeaconActive = wfdEnabled ?: isWfdBeaconActive
+                                )
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
         updateState {
             copy(
                 hasWifiDirectFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT),
                 isP2pManagerAvailable = p2pManager != null,
                 wfdFrameworkInspection = inspectWfdFramework()
             )
+        }
+    }
+
+    private fun inspectDeviceWfdEnabled(device: WifiP2pDevice): Boolean? {
+        return try {
+            val wfdInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WifiP2pDevice::class.java.getMethod("getWfdInfo").invoke(device)
+            } else {
+                WifiP2pDevice::class.java.getField("wfdInfo").get(device)
+            } ?: return false
+            val cls = wfdInfo.javaClass
+            try {
+                cls.getMethod("isEnabled").invoke(wfdInfo) as? Boolean
+            } catch (_: NoSuchMethodException) {
+                cls.getMethod("isWfdEnabled").invoke(wfdInfo) as? Boolean
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -323,11 +388,7 @@ class P2pDiagnosticsController(private val context: Context) {
             isSetWfdInfoPresent = methods.any { it.name.equals("setWfdInfo", ignoreCase = true) }
         } catch (_: Exception) {}
 
-        val hasPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            context.checkSelfPermission("android.permission.CONFIGURE_WIFI_DISPLAY") == PackageManager.PERMISSION_GRANTED
-        } else {
-            false
-        }
+        val hasPerm = context.checkSelfPermission("android.permission.CONFIGURE_WIFI_DISPLAY") == PackageManager.PERMISSION_GRANTED
 
         // Safe probe: test calling setWfdInfo without crashing the application
         val probeResult = probeSetWfdInfoCall(isSetWfdInfoPresent, isWfdInfoPresent)

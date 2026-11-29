@@ -1,7 +1,9 @@
 package com.example.pad2display
 
 import com.example.pad2display.media.ResolutionPreference
+import com.example.pad2display.media.RtpReceiver
 import com.example.pad2display.media.TsDemuxer
+import com.example.pad2display.media.VideoDecoder
 import com.example.pad2display.mice.MICE_CMD_SOURCE_READY
 import com.example.pad2display.mice.MiceServer
 import com.example.pad2display.mice.TLV_FRIENDLY_NAME
@@ -10,10 +12,14 @@ import com.example.pad2display.rtsp.RtspServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedInputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -384,6 +390,165 @@ class ProtocolTest {
             }
         } finally {
             miceServer.release()
+        }
+    }
+
+    @Test
+    fun testRtspNon200ResponseDoesNotReply200OkAndStopsOn454() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 1000
+                val out = sock.getOutputStream()
+                val input = BufferedInputStream(sock.getInputStream())
+                // Simulate Windows replying with 454 Session Not Found error status
+                out.write("RTSP/1.0 454 Session Not Found\r\nCSeq: 99\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+
+                val buf = ByteArray(1024)
+                val n = input.read(buf)
+                assertEquals("RtspServer must close fatal 454 session without replying 200 OK", -1, n)
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testRtspMicrosoftVideoCodecParsingAvoids01FalsePositive() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        val selections = mutableListOf<Boolean>()
+        val firstLatch = CountDownLatch(1)
+        val secondLatch = CountDownLatch(2)
+        server.onVideoCodecSelected = { isHevc ->
+            selections.add(isHevc)
+            firstLatch.countDown()
+            secondLatch.countDown()
+        }
+
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val out = sock.getOutputStream()
+                // Body has "01" in wfd_video_formats and URL, while microsoft_video_codecs selects 00 (AVC)
+                val avcBody = "wfd_presentation_URL: rtsp://127.0.0.1/wfd1.0\r\n" +
+                    "wfd_video_formats: 40 00 02 02 00000180 00000000 00000000 00 0000 0000 00 none none\r\n" +
+                    "microsoft_video_codecs: 00 00000001\r\n"
+                val avcBytes = avcBody.toByteArray(StandardCharsets.UTF_8)
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${avcBytes.size}\r\n\r\n").toByteArray(StandardCharsets.UTF_8))
+                out.write(avcBytes)
+                out.flush()
+                assertTrue("First codec selection callback expected", firstLatch.await(2, TimeUnit.SECONDS))
+
+                val hevcBody = "microsoft_video_codecs: 01 00000003\r\n"
+                val hevcBytes = hevcBody.toByteArray(StandardCharsets.UTF_8)
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 2\r\nContent-Length: ${hevcBytes.size}\r\n\r\n").toByteArray(StandardCharsets.UTF_8))
+                out.write(hevcBytes)
+                out.flush()
+                assertTrue("Second codec selection callback expected", secondLatch.await(2, TimeUnit.SECONDS))
+            }
+
+            assertEquals(listOf(false, true), selections)
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testRtspTruncatedBodyAbortsBeforeApplyingState() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        var uibcTriggered = false
+        server.onUibcNegotiated = { _, _ -> uibcTriggered = true }
+
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val partial = "wfd_uibc_capability: port=50000\r\n"
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 200\r\n\r\n" + partial).toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+            }
+            Thread.sleep(150)
+            assertFalse("Truncated body must be discarded before applying UIBC", uibcTriggered)
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testRtpReceiverFiltersUnauthorizedSenderIp() {
+        val port = DatagramSocket(0).use { it.localPort }
+        val receiver = RtpReceiver(port = port)
+        val received = mutableListOf<Int>()
+        receiver.expectedSenderIp = "10.250.250.250" // Non-matching IP vs 127.0.0.1
+        receiver.onDataPacket = { _, _, len -> received.add(len) }
+
+        try {
+            receiver.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("RtpReceiver must be running", receiver.stats.value.isRunning)
+
+            DatagramSocket().use { udp ->
+                val payload = ByteArray(200)
+                udp.send(DatagramPacket(payload, payload.size, InetAddress.getByName("127.0.0.1"), port))
+                Thread.sleep(100)
+                assertEquals("Packet from mismatched sender IP must be dropped", 0, received.size)
+
+                receiver.expectedSenderIp = "127.0.0.1"
+                udp.send(DatagramPacket(payload, payload.size, InetAddress.getByName("127.0.0.1"), port))
+                val rxDeadline = System.currentTimeMillis() + 2000
+                while (received.isEmpty() && System.currentTimeMillis() < rxDeadline) {
+                    Thread.sleep(25)
+                }
+                assertEquals("Packet from authorized sender IP must be delivered", 1, received.size)
+                assertEquals(188, received[0])
+            }
+        } finally {
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun testVideoDecoderDirectNalAndSessionReset() {
+        val decoder = VideoDecoder()
+        try {
+            val sps = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x67.toByte(), 0x42, 0x00, 0x1F)
+            val pps = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x68.toByte(), 0xCE.toByte(), 0x38)
+            val idr = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65.toByte(), 0x88.toByte(), 0x84.toByte())
+            val au = sps + pps + idr
+            decoder.decodeAccessUnit(au, au.size, 1000L)
+            assertNotNull("SPS should be cached after decoding AU", decoder.cachedSps)
+            assertNotNull("PPS should be cached after decoding AU", decoder.cachedPps)
+
+            decoder.resetSession()
+            assertNull("SPS must be cleared on resetSession()", decoder.cachedSps)
+            assertNull("PPS must be cleared on resetSession()", decoder.cachedPps)
+        } finally {
+            decoder.release()
         }
     }
 }

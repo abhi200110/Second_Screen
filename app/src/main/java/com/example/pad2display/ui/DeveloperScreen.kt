@@ -54,6 +54,7 @@ import com.example.pad2display.ui.components.LovablePanel
 import com.example.pad2display.ui.components.LovableProgressBar
 import com.example.pad2display.ui.components.LovableReadout
 import com.example.pad2display.ui.components.dimensionsLabel
+import java.util.Locale
 
 /**
  * Diagnostics Screen matching the Lovable UI Design System with 100% Real Protocol & System Telemetry.
@@ -92,7 +93,7 @@ fun DeveloperScreen(
     val usedMemoryMb = ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).toInt()
     val totalAllocatedMb = (runtime.totalMemory() / (1024 * 1024)).toInt()
     val maxHeapMb = (runtime.maxMemory() / (1024 * 1024)).toInt()
-    val mbsReceived = String.format("%.2f", rtpStats.bytesReceived / (1024.0 * 1024.0))
+    val mbsReceived = String.format(Locale.US, "%.2f", rtpStats.bytesReceived / (1024.0 * 1024.0))
 
     LaunchedEffect(eventLogs.size) {
         if (eventLogs.isNotEmpty()) {

@@ -806,3 +806,20 @@ sequenceDiagram
   - Enabled `buildConfig = true` and gated `Log.*` / `println` protocol/peer telemetry on `BuildConfig.DEBUG`.
 - **Regression Unit Tests (`AudioTest.kt` & `ProtocolTest.kt`)**:
   - Added real tests for `TsDemuxer` bounds/buffer caps, `AudioPlayer` start/stop lifecycle, `RtspServer` UTF-8 octet framing + host/port validation + reconnect without `stop()`, and `MiceServer` port validation (`54/54` unit tests passing across debug and release).
+
+
+### Discovery Refresh Fix & "Discoverable" Toggle Switch (`feature/discoverable-button`)
+- **Forced Discovery Refresh & Toggle State (`MiceDiscoveryService.kt`, `P2pDiagnostics.kt`, `SecondScreenService.kt`)**:
+  - Added `MiceDiscoveryService.restartAdvertising()` to cleanly unregister and re-publish `_display._tcp` and `_miracast._tcp` mDNS records instead of returning early when already advertising.
+  - Added `P2pDiagnosticsController.forceRestartDiscovery()` (`stopPeerDiscovery` -> `discoverPeers`) and `isWfdBeaconActive` inspection via `WifiP2pManager.requestDeviceInfo()` / `WIFI_P2P_THIS_DEVICE_CHANGED_ACTION`.
+  - Added `SecondScreenService.isDiscoverable` (`StateFlow<Boolean>`) and `setDiscoverable(enabled: Boolean)`: toggling **OFF** stops mDNS/MICE/RTSP/RTP/Audio/Video/UIBC and removes any active P2P group (`ConnectionState.DISCONNECTED`) without triggering auto-reconnect; toggling **ON** restarts active mode listeners.
+  - Scoped `MainActivity`'s 40s P2P discovery loop strictly to `isDiscoverable && MirrorConnectionMode.DIRECT_P2P`.
+- **Discoverable Toggle Switch UI (`HomeScreen.kt`, `MainAppScaffold.kt`, `TopBar.kt`)**:
+  - Replaced the static button with an interactive **Discoverable** `Switch` card + quick-refresh icon inside the Live Receiver Status panel, plus updated `SecondScreenTopBar` to display `"Receiver offline"` when discoverability is OFF.
+- **Audit Hardening & Cleanup (`feature/discoverable-button`)**:
+  - Cancelled pending `restartJob` inside `MiceDiscoveryService.stopAdvertising()` and added KTX `prefs.edit`, preventing rapid Discoverable ON->OFF toggles from re-arming mDNS.
+  - Fixed `RtspServer` non-200 error response handling (`RTSP/` routing & 454 session close without bogus `200 OK`), scoped `microsoft_video_codecs:` regex to avoid `"01"` false positives, reset session fields on `handleSession` entry, rejected truncated TCP bodies, and deduplicated `NetworkMonitor.findLocalAddressForDestination`.
+  - Guarded `AudioPlayer` worker against concurrent `stop()` `IllegalStateException`, added `VideoDecoder.resetSession()`, gated `KEY_LOW_LATENCY` on API 30 (`R`), and sanitized release in-memory `_eventLogs`.
+  - Added `BackHandler` to `FullscreenPlayerScreen`, wired `SettingsScreen` controls + `FLAG_KEEP_SCREEN_ON` + developer tab visibility in `MainAppScaffold`, enabled release R8 shrinking/obfuscation (`proguard-rules.pro`) without debug keystore signing, set `allowBackup="false"`, and removed dead legacy UI/diagnostic files and unused image assets.
+  - Added regression unit tests in `ProtocolTest.kt` for non-200 RTSP, `microsoft_video_codecs`, truncated body EOF, `RtpReceiver` sender IP filtering, and `VideoDecoder.resetSession()`.
+

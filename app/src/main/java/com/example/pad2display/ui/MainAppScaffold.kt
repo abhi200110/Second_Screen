@@ -1,5 +1,7 @@
 package com.example.pad2display.ui
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,9 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pad2display.BuildConfig
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.service.ConnectionState
@@ -36,19 +41,26 @@ import com.example.pad2display.ui.components.dimensionsLabel
 @Composable
 fun MainAppScaffold(
     service: SecondScreenService?,
+    isWfdBeaconActive: Boolean = false,
+    isP2pDiscoveryActive: Boolean = false,
+    onToggleDiscoverable: (Boolean) -> Unit = { service?.setDiscoverable(it) },
+    onMakeDiscoverable: () -> Unit = { service?.restartActiveMode(force = true) },
     modifier: Modifier = Modifier
 ) {
     // Current navigation tab (Lovable 5 tabs: Overview, Session, Mirror, Diagnostics, Settings)
     var currentTab by remember { mutableStateOf(NavTab.OVERVIEW) }
     var isFullscreenPlayerOpen by remember { mutableStateOf(false) }
 
-    // Display scale mode state (persisted across screens)
+    // Display scale mode & UI settings state
     var scaleMode by remember { mutableStateOf(DisplayScaleMode.FIT) }
     var isTouchEnabled by remember { mutableStateOf(true) }
+    var keepScreenAwake by remember { mutableStateOf(true) }
+    var isDeveloperModeEnabled by remember { mutableStateOf(BuildConfig.DEBUG) }
 
     // Service state flows
     val connectionState = service?.connectionState?.collectAsState()?.value ?: ConnectionState.DISCONNECTED
     val connectionMode = service?.connectionMode?.collectAsState()?.value ?: com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE
+    val isDiscoverableSetting = service?.isDiscoverable?.collectAsState()?.value ?: true
     val resolutionPreference = service?.resolutionPreference?.collectAsState()?.value ?: ResolutionPreference.FHD_1080P
     val rtspState = service?.rtspState?.collectAsState()?.value ?: com.example.pad2display.rtsp.RtspEngineState()
     val rtpStats = service?.rtpStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
@@ -68,6 +80,21 @@ fun MainAppScaffold(
     val reconnectAttempts = service?.reconnectAttempts?.collectAsState()?.value ?: 0
 
     val isStreaming = connectionState == ConnectionState.STREAMING
+
+    // Keep tablet screen awake during active streaming when enabled
+    val context = LocalContext.current
+    DisposableEffect(context, keepScreenAwake, isStreaming) {
+        val window = (context as? Activity)?.window
+        val shouldKeepOn = keepScreenAwake && isStreaming
+        if (shouldKeepOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     // Automatically transition to Fullscreen Player when stream starts
     var hasAutoTransitioned by remember { mutableStateOf(false) }
@@ -117,7 +144,8 @@ fun MainAppScaffold(
                     connectionState = connectionState,
                     currentTab = currentTab,
                     onTabSelected = { currentTab = it },
-                    showTabletNav = isTabletLandscape
+                    showTabletNav = isTabletLandscape,
+                    showDiagnosticsTab = isDeveloperModeEnabled
                 )
             },
             bottomBar = {
@@ -127,7 +155,9 @@ fun MainAppScaffold(
                         contentColor = LovableTheme.colors.muted,
                         tonalElevation = 8.dp
                     ) {
-                        NavTab.entries.forEach { tab ->
+                        NavTab.entries
+                            .filter { isDeveloperModeEnabled || it != NavTab.DIAGNOSTICS }
+                            .forEach { tab ->
                             val isSelected = currentTab == tab
                             NavigationBarItem(
                                 selected = isSelected,
@@ -175,11 +205,19 @@ fun MainAppScaffold(
                             sourceHostName = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Windows PC",
                             streamFps = streamFps,
                             streamResolution = videoFormat?.dimensionsLabel ?: resolutionPreference.title,
+                            isDiscoverable = isDiscoverableSetting,
+                            isDiscoveryActive = isDiscoverableSetting && if (connectionMode == com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE) {
+                                miceDiscoveryState.isAdvertising && rtspState.isRunning
+                            } else {
+                                isP2pDiscoveryActive && rtspState.isRunning
+                            },
+                            isWfdBeaconActive = isWfdBeaconActive,
                             onSelectMode = { mode -> service?.setConnectionMode(mode) },
+                            onToggleDiscoverable = onToggleDiscoverable,
                             onNavigateTab = { currentTab = it },
                             onOpenFullscreen = { isFullscreenPlayerOpen = true },
                             onDisconnect = { service?.disconnectSession() },
-                            onRestartDiscovery = { service?.restartActiveMode() }
+                            onRestartDiscovery = onMakeDiscoverable
                         )
                     }
                     NavTab.SESSION -> {
@@ -250,9 +288,25 @@ fun MainAppScaffold(
                             connectionMode = connectionMode,
                             resolutionPreference = resolutionPreference,
                             scaleMode = scaleMode,
-                            isDeveloperModeEnabled = true,
+                            keepScreenAwake = keepScreenAwake,
+                            smartDoubleClick = uibcState.isSmartDoubleClickEnabled,
+                            doubleTapStabilizer = uibcState.isDoubleTapStabilizerEnabled,
+                            longPressRightClick = uibcState.isLongPressRightClickEnabled,
+                            isAudioMuted = isAudioMuted,
+                            isDeveloperModeEnabled = isDeveloperModeEnabled,
                             onSelectResolution = { res -> service?.setResolutionPreference(res) },
                             onSelectScaleMode = { scaleMode = it },
+                            onToggleKeepScreenAwake = { keepScreenAwake = it },
+                            onToggleSmartDoubleClick = { service?.setSmartDoubleClick(it) },
+                            onToggleDoubleTapStabilizer = { service?.setDoubleTapStabilizer(it) },
+                            onToggleLongPressRightClick = { service?.setLongPressRightClick(it) },
+                            onToggleAudioMuted = { service?.setAudioMuted(it) },
+                            onToggleDeveloperMode = { enabled ->
+                                isDeveloperModeEnabled = enabled
+                                if (!enabled && currentTab == NavTab.DIAGNOSTICS) {
+                                    currentTab = NavTab.SETTINGS
+                                }
+                            },
                             onOpenDeveloperScreen = { currentTab = NavTab.DIAGNOSTICS },
                             onClearLogs = { service?.clearLogs() }
                         )

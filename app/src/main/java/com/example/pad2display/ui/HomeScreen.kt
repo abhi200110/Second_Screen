@@ -27,24 +27,32 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +85,11 @@ fun HomeScreen(
     sourceHostName: String,
     streamFps: Int,
     streamResolution: String,
+    isDiscoverable: Boolean = true,
+    isDiscoveryActive: Boolean = true,
+    isWfdBeaconActive: Boolean = false,
     onSelectMode: (MirrorConnectionMode) -> Unit,
+    onToggleDiscoverable: (Boolean) -> Unit = {},
     onNavigateTab: (NavTab) -> Unit,
     onOpenFullscreen: () -> Unit,
     onDisconnect: () -> Unit,
@@ -85,6 +97,14 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     var showGuideDialog by remember { mutableStateOf(false) }
+    var justRefreshed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(justRefreshed) {
+        if (justRefreshed) {
+            delay(2500)
+            justRefreshed = false
+        }
+    }
 
     val isBusy = connectionState == ConnectionState.DISCOVERING ||
             connectionState == ConnectionState.CONNECTING ||
@@ -368,7 +388,11 @@ fun HomeScreen(
                                 )
                             }
                             Text(
-                                text = if (isStreaming) "Active Wireless Display Stream" else "Listening for Windows Win + K casting",
+                                text = when {
+                                    isStreaming -> "Active Wireless Display Stream"
+                                    !isDiscoverable -> "Receiver hidden • Toggle Discoverable ON to cast"
+                                    else -> "Listening for Windows Win + K casting"
+                                },
                                 color = LovableTheme.colors.muted,
                                 fontSize = 11.sp
                             )
@@ -388,6 +412,115 @@ fun HomeScreen(
                         labelProvider = { mode ->
                             if (mode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "Wi-Fi Router (MICE)" else "Direct P2P"
                         }
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Discoverable Toggle Switch (OFF hides receiver and disconnects active stream)
+                    Surface(
+                        color = LovableTheme.colors.panel2,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isDiscoverable) LovableTheme.colors.accent.copy(alpha = 0.45f)
+                            else LovableTheme.colors.line
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleDiscoverable(!isDiscoverable) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WifiTethering,
+                                    contentDescription = null,
+                                    tint = if (isDiscoverable) LovableTheme.colors.accent else LovableTheme.colors.muted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Discoverable",
+                                        color = LovableTheme.colors.foreground,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = when {
+                                            !isDiscoverable -> "Off • Hidden & disconnected"
+                                            justRefreshed -> "Refreshed ✓"
+                                            isStreaming -> "Streaming • Switch off to disconnect"
+                                            isDiscoveryActive -> "Visible for Win + K"
+                                            else -> "Starting broadcast..."
+                                        },
+                                        color = if (!isDiscoverable) LovableTheme.colors.muted else LovableTheme.colors.accent,
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+
+                            if (isDiscoverable && !isStreaming) {
+                                IconButton(
+                                    onClick = {
+                                        onRestartDiscovery()
+                                        justRefreshed = true
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh Discovery",
+                                        tint = LovableTheme.colors.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = isDiscoverable,
+                                onCheckedChange = { onToggleDiscoverable(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = LovableTheme.colors.accent,
+                                    uncheckedThumbColor = LovableTheme.colors.muted,
+                                    uncheckedTrackColor = LovableTheme.colors.line
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val hintText = when {
+                        !isDiscoverable -> "All discovery & stream ports closed until toggled ON"
+                        connectionMode == MirrorConnectionMode.DIRECT_P2P -> {
+                            if (isWfdBeaconActive) {
+                                "P2P WFD beacon active (:7236) • Ready for Win + K"
+                            } else {
+                                "P2P listening (:7236) • Start WfdShellHelper (UID 2000) for Win + K beacon"
+                            }
+                        }
+                        else -> "mDNS (:7250) + RTSP (:7236) • PC Wi-Fi must be Private"
+                    }
+                    Text(
+                        text = hintText,
+                        color = if (isDiscoverable && connectionMode == MirrorConnectionMode.DIRECT_P2P && !isWfdBeaconActive) {
+                            LovableTheme.colors.warn
+                        } else {
+                            LovableTheme.colors.muted
+                        },
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
                     )
                 }
             }
@@ -701,12 +834,19 @@ fun HomeScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onRestartDiscovery()
+                        if (!isDiscoverable) {
+                            onToggleDiscoverable(true)
+                        } else {
+                            onRestartDiscovery()
+                        }
                         showGuideDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary)
                 ) {
-                    Text("Refresh Discovery", color = Color.White)
+                    Text(
+                        text = if (!isDiscoverable) "Enable Discovery" else "Refresh Discovery",
+                        color = Color.White
+                    )
                 }
             },
             dismissButton = {

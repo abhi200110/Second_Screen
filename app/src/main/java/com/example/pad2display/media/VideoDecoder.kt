@@ -2,6 +2,7 @@ package com.example.pad2display.media
 
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.util.Log
 import android.view.Surface
 import com.example.pad2display.BuildConfig
@@ -150,7 +151,9 @@ class VideoDecoder(
         try {
             val format = MediaFormat.createVideoFormat(currentType.mimeType, 1920, 1080)
             // Low latency decoding flags for Snapdragon / Android 11+
-            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
             // 3 MB input buffer accommodating high-detail 3K / 4K IDR keyframes for HEVC, 2 MB for AVC
             val maxInputSize = if (currentType == VideoCodecType.HEVC) 3 * 1024 * 1024 else 2 * 1024 * 1024
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
@@ -390,8 +393,17 @@ class VideoDecoder(
         log("Hardware Video Decoder released")
     }
 
-    fun release() {
+    @Synchronized
+    fun resetSession() {
         releaseCodec()
+        cachedVps = null
+        cachedSps = null
+        cachedPps = null
+        pendingKeyframe = null
+    }
+
+    fun release() {
+        resetSession()
         scope.coroutineContext[Job]?.cancel()
     }
 

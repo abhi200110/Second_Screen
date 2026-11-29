@@ -48,6 +48,7 @@ fun SecondScreenTopBar(
     currentTab: NavTab,
     onTabSelected: (NavTab) -> Unit,
     showTabletNav: Boolean = true,
+    showDiagnosticsTab: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isStreaming = connectionState == ConnectionState.STREAMING
@@ -135,7 +136,9 @@ fun SecondScreenTopBar(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        NavTab.entries.forEach { tab ->
+                        NavTab.entries
+                            .filter { showDiagnosticsTab || it != NavTab.DIAGNOSTICS }
+                            .forEach { tab ->
                             val isSelected = currentTab == tab
                             val tabBgColor by animateColorAsState(
                                 targetValue = if (isSelected) LovableTheme.colors.panel else Color.Transparent,
@@ -198,11 +201,13 @@ fun SecondScreenTopBar(
                         text = when {
                             isStreaming -> "Connected"
                             isConnecting -> "Connecting..."
+                            connectionState == ConnectionState.DISCONNECTED -> "Receiver offline"
                             else -> "Receiver online"
                         },
                         color = when {
                             isStreaming -> LovableTheme.colors.accent
                             isConnecting -> LovableTheme.colors.warn
+                            connectionState == ConnectionState.DISCONNECTED -> LovableTheme.colors.muted
                             else -> LovableTheme.colors.foreground
                         },
                         fontSize = 11.sp,

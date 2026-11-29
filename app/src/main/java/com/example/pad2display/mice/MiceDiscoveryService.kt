@@ -6,10 +6,18 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import androidx.core.content.edit
 import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 private const val TAG = "MiceDiscoveryService"
@@ -44,7 +52,7 @@ class MiceDiscoveryService(
     private val prefs = context.getSharedPreferences("mice_prefs", Context.MODE_PRIVATE)
     private val containerUuid: String = prefs.getString("container_id", null) ?: run {
         val newId = UUID.randomUUID().toString()
-        prefs.edit().putString("container_id", newId).apply()
+        prefs.edit { putString("container_id", newId) }
         newId
     }
 
@@ -55,6 +63,22 @@ class MiceDiscoveryService(
 
     private var displayRegistrationListener: NsdManager.RegistrationListener? = null
     private var miracastRegistrationListener: NsdManager.RegistrationListener? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var restartJob: Job? = null
+
+    /**
+     * Forces a fresh mDNS/DNS-SD broadcast by tearing down any stale NsdManager
+     * registration and re-advertising _display._tcp and _miracast._tcp.
+     */
+    fun restartAdvertising(deviceName: String = "OnePlus Pad 2") {
+        stopAdvertising()
+        restartJob = scope.launch {
+            delay(300)
+            if (isActive) {
+                startAdvertising(deviceName)
+            }
+        }
+    }
 
     @Synchronized
     fun startAdvertising(deviceName: String = "OnePlus Pad 2") {
@@ -139,6 +163,8 @@ class MiceDiscoveryService(
 
     @Synchronized
     fun stopAdvertising() {
+        restartJob?.cancel()
+        restartJob = null
         if (!_discoveryState.value.isAdvertising) return
 
         displayRegistrationListener?.let {
@@ -172,6 +198,12 @@ class MiceDiscoveryService(
             registeredMiracast = false
         )
         log("Stopped MS-MICE mDNS advertising")
+    }
+
+    fun release() {
+        restartJob?.cancel()
+        stopAdvertising()
+        scope.coroutineContext[Job]?.cancel()
     }
 
     private fun createRegistrationListener(

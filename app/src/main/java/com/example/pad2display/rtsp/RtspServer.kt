@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.util.Log
 import com.example.pad2display.BuildConfig
 import com.example.pad2display.media.DEFAULT_RTP_PORT
+import com.example.pad2display.service.NetworkMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +21,7 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
@@ -291,7 +289,7 @@ class RtspServer(
 
                     // 1. Enforce local P2P interface routing:
                     // Find the local IPv4 address matching the destination subnet or on the p2p interface
-                    val localP2pAddr = findLocalAddressForDestination(sourceIp)
+                    val localP2pAddr = NetworkMonitor.findLocalAddressForDestination(sourceIp)
                     if (localP2pAddr != null) {
                         try {
                             s.bind(InetSocketAddress(localP2pAddr, 0))
@@ -354,45 +352,6 @@ class RtspServer(
         }
     }
 
-    /**
-     * Locate the local IPv4 address that belongs to the same subnet as destIp or to a p2p interface.
-     */
-    private fun findLocalAddressForDestination(destIp: String): InetAddress? {
-        try {
-            val destParts = destIp.split(".").mapNotNull { it.toIntOrNull() }
-            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
-
-            // 1. Check for exact /24 subnet match (first 3 octets match destIp, e.g. 192.168.137.x)
-            for (iface in ifaces) {
-                for (ifAddr in iface.interfaceAddresses) {
-                    val addr = ifAddr.address
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        val localParts = addr.hostAddress?.split(".")?.mapNotNull { it.toIntOrNull() } ?: emptyList()
-                        if (localParts.size >= 3 && destParts.size >= 3 &&
-                            localParts[0] == destParts[0] &&
-                            localParts[1] == destParts[1] &&
-                            localParts[2] == destParts[2]
-                        ) {
-                            return addr
-                        }
-                    }
-                }
-            }
-
-            // 2. Check for any interface whose name contains "p2p"
-            for (iface in ifaces) {
-                if (iface.name.contains("p2p", ignoreCase = true)) {
-                    for (addr in iface.inetAddresses) {
-                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            return addr
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-        return null
-    }
-
     @Synchronized
     fun stop() {
         keepAliveJob?.cancel()
@@ -453,20 +412,27 @@ class RtspServer(
         return lineBuf.toString(Charsets.UTF_8.name())
     }
 
-    private fun readExactBytes(input: BufferedInputStream, count: Int): ByteArray {
+    private fun readExactBytes(input: BufferedInputStream, count: Int): ByteArray? {
         val out = ByteArray(count)
         var readTotal = 0
         while (readTotal < count) {
             val n = input.read(out, readTotal, count - readTotal)
-            if (n < 0) break
+            if (n < 0) return null
             readTotal += n
         }
-        return if (readTotal == count) out else out.copyOf(readTotal)
+        return out
     }
 
     private suspend fun handleSession(socket: Socket, isClient: Boolean) = withContext(Dispatchers.IO) {
         val remoteAddr = socket.remoteSocketAddress.toString()
         val remoteIp = socket.inetAddress.hostAddress ?: "127.0.0.1"
+
+        // Reset session-scoped state on entry so overlapping reconnects never inherit stale state
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        currentSessionId = ""
+        currentPresentationUrl = ""
+        negotiatedUibcPort = null
 
         var receivedAnyMessage = false
         var fallbackM1Job: Job? = null
@@ -533,6 +499,10 @@ class RtspServer(
 
                 val body = if (contentLength > 0) {
                     val bodyBytes = readExactBytes(input, contentLength)
+                    if (bodyBytes == null) {
+                        log("RTSP peer closed connection mid-body (expected $contentLength bytes)")
+                        break
+                    }
                     String(bodyBytes, Charsets.UTF_8)
                 } else ""
 
@@ -545,10 +515,10 @@ class RtspServer(
                     lastReceivedMessage = firstLine
                 )
 
-                // Dispatch handling
-                if (firstLine.startsWith("RTSP/1.0 200 OK", ignoreCase = true)) {
-                    // Response to our request (e.g. M1 response, M6 SETUP response, M7 PLAY response)
-                    handleRtspResponse(lines, writer, remoteIp)
+                // Dispatch handling: any status line starting with RTSP/ is a response, never a request
+                if (firstLine.startsWith("RTSP/", ignoreCase = true)) {
+                    val keepSession = handleRtspResponse(lines, writer, remoteIp)
+                    if (!keepSession) break
                 } else {
                     // Incoming Request from Source (e.g. M1, M3, M4, M5, M16 Keep-Alive, TEARDOWN)
                     val response = handleRtspRequest(lines, body, writer, remoteIp)
@@ -682,9 +652,10 @@ class RtspServer(
 
             // Stage 6 / M4 & M5 or M14: Windows sets format, triggers SETUP, or configures UIBC
             "SET_PARAMETER" -> {
-                // Video codec selection signaled by Source
-                if (body.contains("microsoft_video_codecs", ignoreCase = true)) {
-                    val isHevc = body.contains("01")
+                // Video codec selection signaled by Source (parse codec byte explicitly per MS-WFDPE)
+                val codecMatch = Regex("microsoft_video_codecs:\\s*([0-9a-fA-F]{2})\\b", RegexOption.IGNORE_CASE).find(body)
+                if (codecMatch != null) {
+                    val isHevc = codecMatch.groupValues[1] == "01"
                     log(">>> Windows Source signaled video codec selection via SET_PARAMETER: isHevc=$isHevc")
                     onVideoCodecSelected?.invoke(isHevc)
                 }
@@ -778,22 +749,30 @@ class RtspServer(
     }
 
     /**
-     * Handle RTSP 200 OK responses from Windows Source
+     * Handle RTSP responses from Windows Source.
+     * Returns false if the session must be terminated (e.g. fatal 454 Session Not Found).
      */
     private suspend fun handleRtspResponse(
         lines: List<String>,
         writer: OutputStreamWriter,
         remoteIp: String
-    ) {
-        val cSeq = lines.firstOrNull { it.startsWith("CSeq:", ignoreCase = true) }
-            ?.substringAfter(":")?.trim()
+    ): Boolean {
+        val statusLine = lines.firstOrNull() ?: return true
+        val statusCode = Regex("^RTSP/\\d+\\.\\d+\\s+(\\d{3})", RegexOption.IGNORE_CASE)
+            .find(statusLine)?.groupValues?.get(1)?.toIntOrNull()
+
+        if (statusCode != 200) {
+            log("Received non-200 RTSP response from Source: $statusLine")
+            // Fatal session-state error or failed setup/play tears down cleanly rather than sending bogus 200 OK
+            return statusCode != 454 && _engineState.value.isStreaming
+        }
 
         // Check if this is M2 response (200 OK with Public header — Source's capabilities)
         val publicLine = lines.firstOrNull { it.startsWith("Public:", ignoreCase = true) }
         if (publicLine != null && currentSessionId.isEmpty()) {
             log(">>> M2 Response received from Source! Public: ${publicLine.substringAfter(":").trim()}")
             log(">>> Stage 4 Complete: Sink <-> Source OPTIONS exchange done. Waiting for M3 (GET_PARAMETER)...")
-            return
+            return true
         }
 
         // Check if this response contains Session AND Transport header (Response to M6 SETUP)
@@ -807,7 +786,7 @@ class RtspServer(
 
             // Send Stage 7 Part 2: M7 (PLAY)
             sendM7Play(writer, remoteIp)
-            return
+            return true
         }
 
         // Check if this is the response to M7 PLAY (Range header present or Session header without Transport)
@@ -825,8 +804,9 @@ class RtspServer(
                     onUibcNegotiated?.invoke(remoteIp, port)
                 }
             }
-            return
+            return true
         }
+        return true
     }
 
     /**
