@@ -781,3 +781,9 @@ sequenceDiagram
   - 100% unit tests passing (`./gradlew.bat test --no-daemon`, 49/49 test cases).
   - Clean debug and release builds verified (`./gradlew.bat assembleDebug --no-daemon`, `./gradlew.bat assembleRelease --no-daemon`).
   - Changes safely merged into `dev` integration branch (commits `4db2f56` and `2488ece`).
+
+
+### Workspace Audit Skill Added (`secondscreen-audit`)
+- **Skill Location**: [`.agents/skills/secondscreen-audit/SKILL.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.agents/skills/secondscreen-audit/SKILL.md)
+- **SCA Reference**: [`.agents/skills/secondscreen-audit/references/sca-audit.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.agents/skills/secondscreen-audit/references/sca-audit.md)
+- **Scope**: Standardized 15-section read-only engineering audit covering OWASP MASVS v2 security, API/protocol compliance (WFD v1.1.0, `[MS-WFDPE]`, `[MS-MICE]`, RTSP, RTP/MPEG-TS, ADTS/AAC, UIBC/HIDC), zero sensitive data leakage, no unnecessary storage/code, concurrency/race conditions, Android platform compatibility, full Software Composition Analysis (SCA) & dependency/supply-chain security, real-time streaming performance, regression impact analysis, and strict evidence classification (`CONFIRMED`, `POTENTIAL`, `NEEDS INVESTIGATION`, `NOT APPLICABLE`, `REQUIRES DEVICE TEST`, `REQUIRES WINDOWS TEST`).
