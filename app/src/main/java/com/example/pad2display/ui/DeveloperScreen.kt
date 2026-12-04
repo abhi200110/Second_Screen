@@ -100,6 +100,7 @@ fun DeveloperScreen(
     streamFps: Int = 60,
     isWfdBeaconActive: Boolean = false,
     usbTetherIp: String? = null,
+    isAoaConnected: Boolean = false,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
     onClearLogs: () -> Unit = {},
@@ -415,8 +416,11 @@ fun DeveloperScreen(
                             when (connectionMode) {
                                 MirrorConnectionMode.INFRASTRUCTURE_MICE -> "Wi-Fi Router (MS-MICE)"
                                 MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
-                                MirrorConnectionMode.WIRED_USB ->
-                                    if (usbTetherIp != null) "Wired USB (Tether $usbTetherIp)" else "Wired USB (Tether / ADB)"
+                                MirrorConnectionMode.WIRED_USB -> when {
+                                    isAoaConnected -> "Wired USB (AOA WinUSB)"
+                                    usbTetherIp != null -> "Wired USB (Tether $usbTetherIp)"
+                                    else -> "Wired USB (AOA / Tether / ADB)"
+                                }
                             }
                         )
                         LovableReadout("Source Host", if (isStreaming) rtspState.remoteAddress else "None (Waiting for Cast)")
@@ -424,9 +428,11 @@ fun DeveloperScreen(
                         LovableReadout(
                             "WFD Sink Beacon",
                             when {
-                                connectionMode == MirrorConnectionMode.WIRED_USB ->
-                                    if (usbTetherIp != null) "USB RNDIS ($usbTetherIp :7236/:19001)"
-                                    else "USB LOOPBACK / RNDIS (:7236 / :19001)"
+                                connectionMode == MirrorConnectionMode.WIRED_USB -> when {
+                                    isAoaConnected -> "USB AOA 2.0 (SSU2 Bulk Pipe)"
+                                    usbTetherIp != null -> "USB RNDIS ($usbTetherIp :7236/:19001)"
+                                    else -> "USB AOA / RNDIS / ADB (:7236 / :19001)"
+                                }
                                 connectionMode != MirrorConnectionMode.DIRECT_P2P -> "INFRASTRUCTURE"
                                 isWfdBeaconActive -> "ACTIVE (UID 2000 :7236)"
                                 else -> "INACTIVE (Shell Helper needed)"
@@ -460,7 +466,11 @@ fun DeveloperScreen(
                     ) {
                         LovableReadout(
                             "Media Port",
-                            if (connectionMode == MirrorConnectionMode.WIRED_USB) "TCP/${rtpStats.boundPort}" else "UDP/${rtpStats.boundPort}"
+                            when {
+                                connectionMode == MirrorConnectionMode.WIRED_USB && isAoaConnected -> "USB AOA Bulk"
+                                connectionMode == MirrorConnectionMode.WIRED_USB -> "TCP/${rtpStats.boundPort}"
+                                else -> "UDP/${rtpStats.boundPort}"
+                            }
                         )
                         LovableReadout("Packets Received", "${rtpStats.packetsReceived}")
                         LovableReadout("Data Ingest", "$mbsReceived MB")

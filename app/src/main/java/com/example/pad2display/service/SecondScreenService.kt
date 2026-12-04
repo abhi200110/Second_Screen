@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -15,9 +17,11 @@ import android.util.Log
 import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.example.pad2display.BuildConfig
 import com.example.pad2display.MainActivity
 import com.example.pad2display.R
+import com.example.pad2display.media.AoaAccessoryTransport
 import com.example.pad2display.media.AudioPlayer
 import com.example.pad2display.media.DEFAULT_RTP_PORT
 import com.example.pad2display.media.DEFAULT_USB_TCP_PORT
@@ -93,6 +97,8 @@ class SecondScreenService : Service() {
         private set
     lateinit var tcpMediaReceiver: TcpMediaReceiver
         private set
+    lateinit var aoaTransport: AoaAccessoryTransport
+        private set
     lateinit var rtspServer: RtspServer
         private set
     lateinit var miceDiscovery: MiceDiscoveryService
@@ -133,6 +139,8 @@ class SecondScreenService : Service() {
     val rtpStats: StateFlow<RtpReceiverStats> = _activeStreamStats.asStateFlow()
     val tcpMediaStats: StateFlow<RtpReceiverStats>
         get() = tcpMediaReceiver.stats
+    val isAoaConnected: StateFlow<Boolean>
+        get() = aoaTransport.isConnected
     val videoFormat: StateFlow<VideoFormatInfo?>
         get() = videoDecoder.activeFormat
     val miceDiscoveryState: StateFlow<MiceDiscoveryState>
@@ -215,6 +223,17 @@ class SecondScreenService : Service() {
                 if (_isDiscoverable.value) {
                     restartActiveMode()
                 }
+                aoaTransport.scanConnectedAccessory()
+            }
+            ACTION_USB_ACCESSORY_ATTACHED -> {
+                val accessory = intent?.let {
+                    IntentCompat.getParcelableExtra(it, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
+                }
+                if (accessory != null) {
+                    aoaTransport.handleAccessory(accessory)
+                } else {
+                    aoaTransport.scanConnectedAccessory()
+                }
             }
             ACTION_DISCONNECT -> {
                 addLog("Disconnect requested via notification or UI action")
@@ -249,6 +268,9 @@ class SecondScreenService : Service() {
         } catch (_: Exception) {}
         try {
             tcpMediaReceiver.release()
+        } catch (_: Exception) {}
+        try {
+            aoaTransport.release()
         } catch (_: Exception) {}
         try {
             videoDecoder.release()
@@ -364,6 +386,41 @@ class SecondScreenService : Service() {
             }
         }
 
+        // Driverless Wired USB Accessory (AOA 2.0 + WinUSB) Transport
+        aoaTransport = AoaAccessoryTransport(
+            context = this,
+            rtspPort = DEFAULT_RTSP_PORT,
+            onMediaTsData = { data, offset, len ->
+                val state = _connectionState.value
+                if (state == ConnectionState.STREAMING || state == ConnectionState.NEGOTIATING) {
+                    tsDemuxer.processRtpPayload(data, offset, len)
+                }
+            },
+            onAccessorySessionActive = { connected, model ->
+                if (connected) {
+                    addLog("AOA USB Accessory active (${model ?: "USB Display"}) — engaging Wired USB mode")
+                    _isDiscoverable.value = true
+                    if (_connectionMode.value != MirrorConnectionMode.WIRED_USB) {
+                        setConnectionMode(MirrorConnectionMode.WIRED_USB)
+                    } else {
+                        restartActiveMode()
+                    }
+                } else {
+                    addLog("AOA USB Accessory disconnected")
+                    if (_connectionMode.value == MirrorConnectionMode.WIRED_USB && _connectionState.value == ConnectionState.STREAMING) {
+                        disconnectSession()
+                    } else {
+                        updateNotification()
+                    }
+                }
+            },
+            onLog = { logMsg ->
+                addLog(logMsg)
+            }
+        ).apply {
+            start()
+        }
+
         // RTSP Server (Port 7236)
         rtspServer = RtspServer(
             context = this,
@@ -371,9 +428,13 @@ class SecondScreenService : Service() {
             rtpPort = DEFAULT_RTP_PORT,
             onStreamStarted = { remoteIp, port ->
                 val isUsb = _connectionMode.value == MirrorConnectionMode.WIRED_USB
+                val isAoa = isUsb && aoaTransport.isConnected.value
                 addLog(
-                    if (isUsb) ">>> Wired USB media pipeline triggered from $remoteIp! Listening on TCP/$DEFAULT_USB_TCP_PORT..."
-                    else ">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port..."
+                    when {
+                        isAoa -> ">>> AOA WinUSB media pipeline triggered! Receiving MPEG-TS over USB bulk endpoint..."
+                        isUsb -> ">>> Wired USB media pipeline triggered from $remoteIp! Listening on TCP/$DEFAULT_USB_TCP_PORT..."
+                        else -> ">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port..."
+                    }
                 )
                 reconnectJob?.cancel()
                 reconnectJob = null
@@ -381,7 +442,11 @@ class SecondScreenService : Service() {
                 _reconnectAttempts.value = 0
                 tsDemuxer.reset()
                 audioStartedForSession = !isUsb
-                if (isUsb) {
+                if (isAoa) {
+                    rtpReceiver.stop()
+                    tcpMediaReceiver.stop()
+                    audioPlayer.stop()
+                } else if (isUsb) {
                     rtpReceiver.stop()
                     if (tcpMediaReceiver.expectedSenderIp != remoteIp) {
                         tcpMediaReceiver.resetClient()
@@ -433,7 +498,13 @@ class SecondScreenService : Service() {
         ).apply {
             resolutionPreference = _resolutionPreference.value
             onUibcNegotiated = { remoteIp, port ->
-                uibcManager.onNegotiated(remoteIp, port)
+                val isAoa = _connectionMode.value == MirrorConnectionMode.WIRED_USB && aoaTransport.isConnected.value
+                val bridgePort = aoaTransport.uibcBridgePort
+                if (isAoa && bridgePort > 0) {
+                    uibcManager.onNegotiated("127.0.0.1", bridgePort)
+                } else {
+                    uibcManager.onNegotiated(remoteIp, port)
+                }
             }
             onUibcDisabled = {
                 uibcManager.onDisabled()
@@ -516,7 +587,14 @@ class SecondScreenService : Service() {
         }
         serviceScope.launch {
             tcpMediaReceiver.stats.collect { s ->
-                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB) {
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB && !aoaTransport.isConnected.value) {
+                    _activeStreamStats.value = s
+                }
+            }
+        }
+        serviceScope.launch {
+            aoaTransport.stats.collect { s ->
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB && aoaTransport.isConnected.value) {
                     _activeStreamStats.value = s
                 }
             }
@@ -715,11 +793,16 @@ class SecondScreenService : Service() {
                 rtspServer.start(DEFAULT_RTSP_PORT)
             }
             MirrorConnectionMode.WIRED_USB -> {
+                aoaTransport.scanConnectedAccessory()
                 refreshUsbTetherIp()
                 val tetherIp = _usbTetherIp.value
+                val aoaActive = aoaTransport.isConnected.value
                 addLog(
-                    if (tetherIp != null) "Starting Wired USB Mode (USB Tether $tetherIp & ADB loopback :7236 / :$DEFAULT_USB_TCP_PORT)..."
-                    else "Starting Wired USB Mode (RTSP :7236 + MPEG-TS TCP :$DEFAULT_USB_TCP_PORT)..."
+                    when {
+                        aoaActive -> "Starting Wired USB Mode (AOA WinUSB accessory active · RTSP :7236)..."
+                        tetherIp != null -> "Starting Wired USB Mode (USB Tether $tetherIp / AOA / ADB :7236 / :$DEFAULT_USB_TCP_PORT)..."
+                        else -> "Starting Wired USB Mode (AOA / Tether / ADB · RTSP :7236 + TCP :$DEFAULT_USB_TCP_PORT)..."
+                    }
                 )
                 _connectionState.value = ConnectionState.DISCOVERING
                 miceDiscovery.stopAdvertising()
@@ -727,7 +810,11 @@ class SecondScreenService : Service() {
                 rtpReceiver.stop()
                 rtspServer.isWiredUsbMode = true
                 rtspServer.start(DEFAULT_RTSP_PORT)
-                tcpMediaReceiver.start()
+                if (aoaActive) {
+                    tcpMediaReceiver.stop()
+                } else {
+                    tcpMediaReceiver.start()
+                }
             }
         }
         updateNotification()
@@ -744,6 +831,7 @@ class SecondScreenService : Service() {
         rtpReceiver.expectedSenderIp = null
         rtpReceiver.stop()
         tcpMediaReceiver.stop()
+        aoaTransport.resetSessionOnly(notifyPeerTeardown = stopRtspServer)
         videoDecoder.resetSession()
     }
 
@@ -951,6 +1039,7 @@ class SecondScreenService : Service() {
         const val CHANNEL_ID = "channel_second_screen_service"
 
         const val ACTION_START = "com.example.pad2display.action.START"
+        const val ACTION_USB_ACCESSORY_ATTACHED = "com.example.pad2display.action.USB_ACCESSORY_ATTACHED"
         const val ACTION_DISCONNECT = "com.example.pad2display.action.DISCONNECT"
         const val ACTION_STOP = "com.example.pad2display.action.STOP"
 
@@ -960,6 +1049,14 @@ class SecondScreenService : Service() {
         fun start(context: Context) {
             val intent = Intent(context, SecondScreenService::class.java).apply {
                 action = ACTION_START
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startWithAccessory(context: Context, accessory: UsbAccessory) {
+            val intent = Intent(context, SecondScreenService::class.java).apply {
+                action = ACTION_USB_ACCESSORY_ATTACHED
+                putExtra(UsbManager.EXTRA_ACCESSORY, accessory)
             }
             ContextCompat.startForegroundService(context, intent)
         }

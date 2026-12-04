@@ -143,12 +143,35 @@ internal sealed class UibcInputServer : IDisposable
                 var remaining = totalLen - 4;
                 if (!await ReadExactAsync(stream, body, remaining, ct)) break;
 
-                var timestampOffset = (hdr[0] & 0x10) != 0 ? 2 : 0;
-                if (category == 1 && remaining >= timestampOffset + 5) // HIDC
-                {
-                    HandleHidc(body.AsSpan(timestampOffset, remaining - timestampOffset));
-                }
+                InjectRawPacket(hdr, body.AsSpan(0, remaining));
             }
+        }
+    }
+
+    public void InjectFullPacket(ReadOnlySpan<byte> fullPacket)
+    {
+        if (fullPacket.Length < 4) return;
+        var totalLen = (fullPacket[2] << 8) | fullPacket[3];
+        if (totalLen < 4 || totalLen > fullPacket.Length || totalLen > 4100) return;
+        InjectRawPacket(fullPacket.Slice(0, 4), fullPacket.Slice(4, totalLen - 4));
+    }
+
+    public void InjectRawPacket(ReadOnlySpan<byte> hdr, ReadOnlySpan<byte> body)
+    {
+        if (hdr.Length < 4) return;
+        var category = hdr[1] & 0x0F;
+        var timestampOffset = (hdr[0] & 0x10) != 0 ? 2 : 0;
+        if (category == 1 && body.Length >= timestampOffset + 5) // HIDC
+        {
+            HandleHidc(body.Slice(timestampOffset));
+        }
+    }
+
+    public void ReleaseLeftButton()
+    {
+        lock (_inputLock)
+        {
+            ReleaseLeftButtonIfPressedLocked();
         }
     }
 

@@ -1,5 +1,6 @@
 package com.example.pad2display
 
+import com.example.pad2display.media.AoaMultiplexer
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.RtpReceiver
 import com.example.pad2display.media.TsDemuxer
@@ -854,6 +855,94 @@ class ProtocolTest {
         } finally {
             rx.release()
         }
+    }
+
+    @Test
+    fun testAoaMultiplexerRoundTripZlpAndValidation() {
+        val baos = java.io.ByteArrayOutputStream()
+        val rtspPayload = "OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray(StandardCharsets.UTF_8)
+        val mediaPayload = ByteArray(188 * 400) { i -> if (i % 188 == 0) 0x47 else (i and 0x7F).toByte() }
+        val uibcPayload = byteArrayOf(0x00, 0x01, 0x00, 0x0B, 0x00, 0x03, 0x00, 0x00, 0x08, 0x01, 0x02)
+        val ctrlPayload = "TEARDOWN".toByteArray(StandardCharsets.UTF_8)
+
+        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_RTSP, rtspPayload)
+        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_MEDIA, mediaPayload)
+        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_UIBC, uibcPayload)
+        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_CONTROL, ctrlPayload)
+
+        val rawBytes = baos.toByteArray()
+        // Custom InputStream simulating chunked USB bulk transfers and USB ZLPs (read returning 0)
+        val zlpStream = object : java.io.InputStream() {
+            private var pos = 0
+            private var injectZero = true
+            override fun read(): Int = if (pos < rawBytes.size) rawBytes[pos++].toInt() and 0xFF else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos >= rawBytes.size) return -1
+                if (injectZero && pos > 12) {
+                    injectZero = false
+                    return 0
+                }
+                val chunk = minOf(len, 17, rawBytes.size - pos)
+                System.arraycopy(rawBytes, pos, b, off, chunk)
+                pos += chunk
+                return chunk
+            }
+        }
+
+        val f1 = AoaMultiplexer.readFrame(zlpStream)
+        val f2 = AoaMultiplexer.readFrame(zlpStream)
+        val f3 = AoaMultiplexer.readFrame(zlpStream)
+        val f4 = AoaMultiplexer.readFrame(zlpStream)
+        val fEof = AoaMultiplexer.readFrame(zlpStream)
+
+        assertNotNull(f1)
+        assertNotNull(f2)
+        assertNotNull(f3)
+        assertNotNull(f4)
+        assertNull("Clean EOF after frames must return null", fEof)
+
+        assertEquals(AoaMultiplexer.CHANNEL_RTSP, f1!!.channel)
+        assertTrue(rtspPayload.contentEquals(f1.payload))
+        assertEquals(AoaMultiplexer.CHANNEL_MEDIA, f2!!.channel)
+        assertTrue(mediaPayload.contentEquals(f2.payload))
+        assertEquals(AoaMultiplexer.CHANNEL_UIBC, f3!!.channel)
+        assertTrue(uibcPayload.contentEquals(f3.payload))
+        assertEquals(AoaMultiplexer.CHANNEL_CONTROL, f4!!.channel)
+        assertTrue(ctrlPayload.contentEquals(f4.payload))
+
+        // Invalid magic rejection
+        val badMagic = byteArrayOf(0x00, 0x00, 0x00, 0x00, AoaMultiplexer.CHANNEL_RTSP, 0, 0, 0, 0, 1, 0x41)
+        var threwMagic = false
+        try {
+            AoaMultiplexer.readFrame(java.io.ByteArrayInputStream(badMagic))
+        } catch (_: java.io.IOException) {
+            threwMagic = true
+        }
+        assertTrue("Invalid SSU2 magic must be rejected", threwMagic)
+
+        // Per-channel max length cap enforcement (>64KB on CH_RTSP, >4KB on CH_CONTROL)
+        val oversizedRtspHeader = byteArrayOf(
+            AoaMultiplexer.MAGIC_0, AoaMultiplexer.MAGIC_1, AoaMultiplexer.MAGIC_2, AoaMultiplexer.MAGIC_3,
+            AoaMultiplexer.CHANNEL_RTSP, 0x00, 0x00, 0x01, 0x00, 0x01 // 65537 bytes > 64KB cap
+        )
+        var threwCap = false
+        try {
+            AoaMultiplexer.readFrame(java.io.ByteArrayInputStream(oversizedRtspHeader))
+        } catch (_: java.io.IOException) {
+            threwCap = true
+        }
+        assertTrue("Oversized CH_RTSP frame must be rejected", threwCap)
+
+        // Truncated payload rejection
+        val validFrame = AoaMultiplexer.encodeFrame(AoaMultiplexer.CHANNEL_CONTROL, "HELLO".toByteArray())
+        val truncated = validFrame.copyOf(validFrame.size - 2)
+        var threwTruncated = false
+        try {
+            AoaMultiplexer.readFrame(java.io.ByteArrayInputStream(truncated))
+        } catch (_: java.io.IOException) {
+            threwTruncated = true
+        }
+        assertTrue("Truncated SSU2 payload must throw", threwTruncated)
     }
 }
 

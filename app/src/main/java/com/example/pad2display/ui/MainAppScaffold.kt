@@ -80,6 +80,7 @@ fun MainAppScaffold(
     val networkStatus = service?.networkStatus?.collectAsState()?.value
     val reconnectAttempts = service?.reconnectAttempts?.collectAsState()?.value ?: 0
     val usbTetherIp = service?.usbTetherIp?.collectAsState()?.value
+    val isAoaConnected = service?.isAoaConnected?.collectAsState()?.value ?: false
 
     val isStreaming = connectionState == ConnectionState.STREAMING
 
@@ -214,10 +215,11 @@ fun MainAppScaffold(
                                 com.example.pad2display.service.MirrorConnectionMode.DIRECT_P2P ->
                                     isP2pDiscoveryActive && rtspState.isRunning
                                 com.example.pad2display.service.MirrorConnectionMode.WIRED_USB ->
-                                    rtspState.isRunning && tcpMediaStats.isRunning
+                                    rtspState.isRunning && (isAoaConnected || tcpMediaStats.isRunning)
                             },
                             isWfdBeaconActive = isWfdBeaconActive,
                             usbTetherIp = usbTetherIp,
+                            isAoaConnected = isAoaConnected,
                             onSelectMode = { mode -> service?.setConnectionMode(mode) },
                             onToggleDiscoverable = onToggleDiscoverable,
                             onNavigateTab = { currentTab = it },
@@ -288,6 +290,7 @@ fun MainAppScaffold(
                             streamFps = streamFps,
                             isWfdBeaconActive = isWfdBeaconActive,
                             usbTetherIp = usbTetherIp,
+                            isAoaConnected = isAoaConnected,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },
                             onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }
