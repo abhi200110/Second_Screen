@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         p2pController.registerReceiver()
         p2pController.refreshDiagnostics()
+        SecondScreenService.instance.value?.refreshUsbTetherIp()
     }
 
     override fun onDestroy() {

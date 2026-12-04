@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -8,8 +9,9 @@ namespace SecondScreenUsbSender;
 /// <summary>
 /// SecondScreen Wired USB Companion Sender for Windows 10/11.
 ///
-/// Tunnels RTSP (tcp:7236), MPEG-TS Video (tcp:19001), and reverse UIBC Touch (tcp:50000)
-/// over USB-C via Android Debug Bridge (ADB) with zero Wi-Fi dependency.
+/// Supports two zero-Wi-Fi USB transports:
+/// 1. USB Tethering (RNDIS/CDC-NCM) — Zero ADB / Zero USB Debugging required.
+/// 2. ADB USB Tunneling (`adb forward` + `adb reverse`) over 127.0.0.1.
 /// </summary>
 internal static class Program
 {
@@ -22,47 +24,136 @@ internal static class Program
         Console.WriteLine("=== SecondScreen Wired USB Sender (Windows -> Android) ===");
 
         var fps = ParseIntArg(args, "--fps", 60);
-        var bitrateMbps = ParseIntArg(args, "--bitrate", 16);
+        var rawBitrate = ParseIntArg(args, "--bitrate", 16);
+        var bitrateBps = rawBitrate > 200 ? rawBitrate : rawBitrate * 1_000_000;
+        var bitrateMbps = bitrateBps / 1_000_000.0;
         var monitorIdx = ParseIntArg(args, "--monitor", 0);
         var requestedWidth = ParseIntArg(args, "--width", 1920);
         var requestedHeight = ParseIntArg(args, "--height", 1080);
         var serialArg = ParseStringArg(args, "--serial");
+        var modeArg = (ParseStringArg(args, "--mode") ?? "auto").Trim().ToLowerInvariant();
+        var hostArg = ParseStringArg(args, "--host");
         var probeSeconds = ParseIntArg(args, "--seconds", 0);
 
-        var adbPath = AdbBridge.FindAdbExecutable();
-        if (adbPath == null)
+        if (modeArg is not ("auto" or "adb" or "tether"))
         {
-            Console.Error.WriteLine("ERROR: adb.exe not found in PATH or %LOCALAPPDATA%\\Android\\Sdk\\platform-tools.");
+            Console.Error.WriteLine($"ERROR: Unknown --mode '{modeArg}'. Expected auto, adb, or tether.");
             return 1;
         }
 
-        var serials = AdbBridge.ListConnectedDeviceSerials(adbPath);
-        if (serials.Count == 0)
-        {
-            Console.Error.WriteLine("ERROR: No authorized Android device connected over USB. Enable USB Debugging and connect cable.");
-            return 1;
-        }
+        string? adbPath = null;
+        string? serial = null;
+        bool useAdb = false;
+        IPAddress targetTabletIp = IPAddress.Loopback;
+        IPAddress localPcIp = IPAddress.Loopback;
 
-        var serial = !string.IsNullOrWhiteSpace(serialArg) ? serialArg : serials[0];
-        Console.WriteLine($"Using Android device: {serial} (adb: {adbPath})");
+        if (!string.IsNullOrWhiteSpace(hostArg))
+        {
+            if (modeArg == "adb")
+            {
+                Console.Error.WriteLine("ERROR: --host cannot be combined with --mode adb.");
+                return 1;
+            }
+            if (!IPAddress.TryParse(hostArg, out var parsedHost))
+            {
+                Console.Error.WriteLine($"ERROR: Invalid --host IPv4 address '{hostArg}'.");
+                return 1;
+            }
+            if (parsedHost.IsIPv4MappedToIPv6)
+            {
+                parsedHost = parsedHost.MapToIPv4();
+            }
+            if (parsedHost.AddressFamily != AddressFamily.InterNetwork)
+            {
+                Console.Error.WriteLine($"ERROR: --host must be an IPv4 address (got '{hostArg}').");
+                return 1;
+            }
+            targetTabletIp = parsedHost;
+            var resolvedLocal = UsbTetherDiscovery.ResolveLocalIpForTarget(targetTabletIp);
+            if (resolvedLocal == null)
+            {
+                Console.Error.WriteLine($"ERROR: Cannot determine local Windows interface IP to reach {targetTabletIp}.");
+                return 1;
+            }
+            localPcIp = resolvedLocal;
+            Console.WriteLine($"Transport: USB Tethering / Direct ({localPcIp} -> {targetTabletIp})");
+        }
+        else if (modeArg == "tether")
+        {
+            var endpoint = UsbTetherDiscovery.DiscoverEndpoint();
+            if (endpoint == null)
+            {
+                Console.Error.WriteLine("ERROR: No active USB Tethering (RNDIS / CDC-NCM) adapter found.");
+                Console.Error.WriteLine("Plug USB-C cable, enable Settings -> USB tethering on tablet, or pass --host <tablet-ip>.");
+                return 1;
+            }
+            targetTabletIp = endpoint.Value.TabletGatewayIp;
+            localPcIp = endpoint.Value.LocalPcIp;
+            Console.WriteLine($"Transport: USB Tethering RNDIS/NCM [{endpoint.Value.AdapterName}] ({localPcIp} -> {targetTabletIp})");
+        }
+        else
+        {
+            adbPath = AdbBridge.FindAdbExecutable();
+            var serials = adbPath != null ? AdbBridge.ListConnectedDeviceSerials(adbPath) : new List<string>();
+            if (adbPath != null && serials.Count > 0)
+            {
+                useAdb = true;
+                serial = !string.IsNullOrWhiteSpace(serialArg) ? serialArg : serials[0];
+                Console.WriteLine($"Transport: ADB USB Tunnel -> {serial} (adb: {adbPath})");
+            }
+            else if (modeArg == "adb")
+            {
+                Console.Error.WriteLine(adbPath == null
+                    ? "ERROR: adb.exe not found in PATH or %LOCALAPPDATA%\\Android\\Sdk\\platform-tools."
+                    : "ERROR: No authorized Android device connected over USB. Enable USB Debugging or use --mode tether.");
+                return 1;
+            }
+            else
+            {
+                var endpoint = UsbTetherDiscovery.DiscoverEndpoint();
+                if (endpoint == null)
+                {
+                    Console.Error.WriteLine("ERROR: Neither an authorized ADB device nor an active USB Tethering (RNDIS/NCM) interface was found.");
+                    Console.Error.WriteLine("Either enable USB Tethering on tablet (no USB Debugging needed) or enable USB Debugging.");
+                    return 1;
+                }
+                targetTabletIp = endpoint.Value.TabletGatewayIp;
+                localPcIp = endpoint.Value.LocalPcIp;
+                Console.WriteLine($"Transport: USB Tethering RNDIS/NCM [{endpoint.Value.AdapterName}] ({localPcIp} -> {targetTabletIp})");
+            }
+        }
 
         var screens = Screen.AllScreens;
         var targetScreen = screens[Math.Clamp(monitorIdx, 0, screens.Length - 1)];
-        Console.WriteLine($"Capturing monitor #{monitorIdx}: {targetScreen.Bounds.Width}x{targetScreen.Bounds.Height} -> encoding {requestedWidth}x{requestedHeight} @ {fps} FPS ({bitrateMbps} Mbps)");
+        Console.WriteLine($"Capturing monitor #{monitorIdx}: {targetScreen.Bounds.Width}x{targetScreen.Bounds.Height} -> encoding {requestedWidth}x{requestedHeight} @ {fps} FPS ({bitrateMbps:F1} Mbps)");
 
-        AdbBridge.SetupUsbTunnels(adbPath, serial, RtspPort, MediaPort, UibcPort);
-        Console.WriteLine($"ADB USB tunnels active: forward tcp:{RtspPort}, forward tcp:{MediaPort}, reverse tcp:{UibcPort}");
+        if (useAdb && adbPath != null && serial != null)
+        {
+            AdbBridge.SetupUsbTunnels(adbPath, serial, RtspPort, MediaPort, UibcPort);
+            Console.WriteLine($"ADB USB tunnels active: forward tcp:{RtspPort}, forward tcp:{MediaPort}, reverse tcp:{UibcPort}");
+        }
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
         if (probeSeconds > 0) cts.CancelAfter(TimeSpan.FromSeconds(probeSeconds));
 
-        using var uibcServer = new UibcInputServer(UibcPort, targetScreen.Bounds);
+        using var uibcServer = new UibcInputServer(UibcPort, targetScreen.Bounds, localPcIp, targetTabletIp);
         uibcServer.Start();
+        Console.WriteLine($"UIBC listener scoped to {localPcIp}:{UibcPort} (allowing peer {targetTabletIp})");
 
         try
         {
-            await RunUsbSessionAsync(targetScreen.Bounds, requestedWidth, requestedHeight, fps, bitrateMbps * 1_000_000, uibcServer, cts.Token);
+            await RunUsbSessionAsync(
+                targetTabletIp.ToString(),
+                localPcIp.ToString(),
+                !useAdb,
+                targetScreen.Bounds,
+                requestedWidth,
+                requestedHeight,
+                fps,
+                bitrateBps,
+                uibcServer,
+                cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -75,13 +166,19 @@ internal static class Program
         }
         finally
         {
-            AdbBridge.RemoveUsbTunnels(adbPath, serial, RtspPort, MediaPort, UibcPort);
+            if (useAdb && adbPath != null && serial != null)
+            {
+                AdbBridge.RemoveUsbTunnels(adbPath, serial, RtspPort, MediaPort, UibcPort);
+            }
         }
 
         return 0;
     }
 
     private static async Task RunUsbSessionAsync(
+        string targetIp,
+        string localPcIp,
+        bool isTetherMode,
         System.Drawing.Rectangle captureBounds,
         int width,
         int height,
@@ -91,8 +188,8 @@ internal static class Program
         CancellationToken ct)
     {
         using var rtspClient = new TcpClient { NoDelay = true };
-        Console.WriteLine($"Connecting RTSP over USB to 127.0.0.1:{RtspPort}...");
-        await rtspClient.ConnectAsync("127.0.0.1", RtspPort, ct);
+        Console.WriteLine($"Connecting RTSP over USB to {targetIp}:{RtspPort}...");
+        await rtspClient.ConnectAsync(targetIp, RtspPort, ct);
         var rtspStream = rtspClient.GetStream();
         var rxBuf = new StringBuilder();
         var cseq = 1;
@@ -100,7 +197,7 @@ internal static class Program
         // M1 OPTIONS
         await SendRtspAsync(rtspStream, $"OPTIONS * RTSP/1.0\r\nCSeq: {cseq++}\r\nRequire: org.wfa.wfd1.0\r\n\r\n", ct);
         var m2 = await ReadUntilAsync(rtspStream, rxBuf, "OPTIONS * RTSP/1.0", ct);
-        var m2Cseq = ExtractCSeq(m2[m2.IndexOf("OPTIONS * RTSP/1.0", StringComparison.Ordinal)..]);
+        var m2Cseq = ExtractCSeq(SliceAfterOrThrow(m2, "OPTIONS * RTSP/1.0", "M2 OPTIONS"));
         rxBuf.Clear();
 
         // M2 200 OK
@@ -110,20 +207,20 @@ internal static class Program
         // M3 GET_PARAMETER
         const string m3Body = "wfd_video_formats\r\nwfd_audio_codecs\r\nwfd_client_rtp_ports\r\nwfd_uibc_capability\r\n";
         await SendRtspAsync(rtspStream,
-            $"GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: {cseq++}\r\nContent-Type: text/parameters\r\nContent-Length: {m3Body.Length}\r\n\r\n{m3Body}", ct);
-        var m3Resp = await ReadUntilAsync(rtspStream, rxBuf, "wfd_client_rtp_ports", ct);
+            $"GET_PARAMETER rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq++}\r\nContent-Type: text/parameters\r\nContent-Length: {m3Body.Length}\r\n\r\n{m3Body}", ct);
+        await ReadUntilAsync(rtspStream, rxBuf, "wfd_client_rtp_ports", ct);
         rxBuf.Clear();
         Console.WriteLine("M3 capabilities exchanged with Android Sink.");
 
-        // M4 SET_PARAMETER (enable UIBC over reverse tcp:50000)
+        // M4 SET_PARAMETER (enable UIBC over USB channel)
         var m4Body =
-            $"wfd_presentation_URL: rtsp://127.0.0.1/wfd1.0/streamid=0 none\r\n" +
+            $"wfd_presentation_URL: rtsp://{localPcIp}/wfd1.0/streamid=0 none\r\n" +
             $"wfd_client_rtp_ports: RTP/AVP/TCP;unicast {MediaPort} 0 mode=play\r\n" +
             $"wfd_uibc_capability: input_category_list=HIDC;generic_cap_list=none;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB;port={UibcPort}\r\n" +
             $"wfd_uibc_setting: enable\r\n";
         var m4Cseq = cseq++;
         await SendRtspAsync(rtspStream,
-            $"SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: {m4Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m4Body.Length}\r\n\r\n{m4Body}", ct);
+            $"SET_PARAMETER rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {m4Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m4Body.Length}\r\n\r\n{m4Body}", ct);
         await ReadUntilAsync(rtspStream, rxBuf, $"CSeq: {m4Cseq}", ct);
         rxBuf.Clear();
 
@@ -131,11 +228,10 @@ internal static class Program
         const string m5Body = "wfd_trigger_method: SETUP\r\n";
         var m5Cseq = cseq++;
         await SendRtspAsync(rtspStream,
-            $"SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: {m5Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m5Body.Length}\r\n\r\n{m5Body}", ct);
+            $"SET_PARAMETER rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {m5Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m5Body.Length}\r\n\r\n{m5Body}", ct);
         await ReadUntilAsync(rtspStream, rxBuf, "Transport:", ct);
         await Task.Delay(50, ct);
-        var m6Idx = rxBuf.ToString().IndexOf("SETUP ", StringComparison.Ordinal);
-        var m6Cseq = ExtractCSeq(rxBuf.ToString()[m6Idx..]);
+        var m6Cseq = ExtractCSeq(SliceAfterOrThrow(rxBuf.ToString(), "SETUP ", "M6 SETUP"));
         rxBuf.Clear();
 
         // M6 200 OK
@@ -143,8 +239,7 @@ internal static class Program
             $"RTSP/1.0 200 OK\r\nCSeq: {m6Cseq}\r\nSession: 88776655\r\nTransport: RTP/AVP/TCP;unicast;client_port={MediaPort};server_port={MediaPort}\r\n\r\n", ct);
         await ReadUntilAsync(rtspStream, rxBuf, "PLAY ", ct);
         await Task.Delay(50, ct);
-        var m7Idx = rxBuf.ToString().IndexOf("PLAY ", StringComparison.Ordinal);
-        var m7Cseq = ExtractCSeq(rxBuf.ToString()[m7Idx..]);
+        var m7Cseq = ExtractCSeq(SliceAfterOrThrow(rxBuf.ToString(), "PLAY ", "M7 PLAY"));
         rxBuf.Clear();
 
         // M7 200 OK -> Android switches to Wired USB streaming & listens on tcp:19001
@@ -152,9 +247,20 @@ internal static class Program
             $"RTSP/1.0 200 OK\r\nCSeq: {m7Cseq}\r\nSession: 88776655\r\nRange: npt=now-\r\n\r\n", ct);
         Console.WriteLine("RTSP handshake complete (M1-M7)! Starting H.264 encoder & USB stream...");
 
-        await Task.Delay(350, ct);
+        await Task.Delay(250, ct);
         using var mediaClient = new TcpClient { NoDelay = true, SendBufferSize = 2 * 1024 * 1024 };
-        await mediaClient.ConnectAsync("127.0.0.1", MediaPort, ct);
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                await mediaClient.ConnectAsync(targetIp, MediaPort, ct);
+                break;
+            }
+            catch (SocketException) when (attempt < 5)
+            {
+                await Task.Delay(200, ct);
+            }
+        }
         var mediaStream = mediaClient.GetStream();
 
         using var encoder = new MfH264Encoder(width, height, fps, bitrateBps);
@@ -194,6 +300,7 @@ internal static class Program
         long frameCounter = 0;
         long bytesSent = 0;
         var lastReportSec = 0L;
+        var checkedFirewall = false;
 
         while (!ct.IsCancellationRequested)
         {
@@ -211,6 +318,14 @@ internal static class Program
             }
 
             var elapsedSec = (long)sw.Elapsed.TotalSeconds;
+            if (!checkedFirewall && isTetherMode && elapsedSec >= 3)
+            {
+                checkedFirewall = true;
+                if (!uibcServer.HasConnectedClient)
+                {
+                    Console.WriteLine($"[WARN] Touch UIBC did not connect back to {localPcIp}:{UibcPort}. If Windows set the USB RNDIS adapter to Public, allow inbound TCP/{UibcPort} or switch it to Private.");
+                }
+            }
             if (elapsedSec > lastReportSec)
             {
                 lastReportSec = elapsedSec;
@@ -226,7 +341,7 @@ internal static class Program
             }
         }
 
-        try { await SendRtspAsync(rtspStream, $"TEARDOWN rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: {cseq}\r\nSession: 88776655\r\n\r\n", CancellationToken.None); } catch { }
+        try { await SendRtspAsync(rtspStream, $"TEARDOWN rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq}\r\nSession: 88776655\r\n\r\n", CancellationToken.None); } catch { }
         await rtspPump;
     }
 
@@ -248,6 +363,16 @@ internal static class Program
             rx.Append(Encoding.UTF8.GetString(tmp, 0, n));
         }
         return rx.ToString();
+    }
+
+    private static string SliceAfterOrThrow(string rtsp, string marker, string stage)
+    {
+        var idx = rtsp.IndexOf(marker, StringComparison.Ordinal);
+        if (idx < 0)
+        {
+            throw new InvalidOperationException($"Timed out waiting for {stage} marker '{marker}' from Android Sink.");
+        }
+        return rtsp[idx..];
     }
 
     private static string ExtractCSeq(string rtsp)

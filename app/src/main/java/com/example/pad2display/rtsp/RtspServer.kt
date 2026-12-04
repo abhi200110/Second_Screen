@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -98,6 +99,27 @@ class RtspServer(
      * Video codec callback triggered when Source selects H.264 (false) or H.265/HEVC (true).
      */
     var onVideoCodecSelected: ((isHevc: Boolean) -> Unit)? = null
+
+    /**
+     * Early peer authorization hook invoked upon M6 SETUP 200 OK (before M7 PLAY) so
+     * media receivers can pre-authorize [remoteIp] with zero race window.
+     */
+    var onPeerSetupCompleted: ((remoteIp: String) -> Unit)? = null
+
+    internal fun isAllowedWiredUsbPeer(addr: InetAddress?, localAddr: InetAddress? = null): Boolean {
+        if (addr == null) return false
+        if (addr.isLoopbackAddress) return true
+        return NetworkMonitor.isUsbTetherPeer(addr) &&
+            (localAddr == null || NetworkMonitor.isLocalUsbTetherAddress(localAddr))
+    }
+
+    @Synchronized
+    fun closeActiveSession() {
+        try {
+            activeSocket?.close()
+        } catch (_: Exception) {}
+        activeSocket = null
+    }
 
     /**
      * Request an immediate IDR Keyframe from Windows Source (wfd_idr_request).
@@ -241,6 +263,11 @@ class RtspServer(
                         ss.accept()
                     } catch (e: Exception) {
                         break
+                    }
+                    if (isWiredUsbMode && !isAllowedWiredUsbPeer(clientSocket.inetAddress, clientSocket.localAddress)) {
+                        log("Rejected non-USB RTSP connection from ${clientSocket.inetAddress?.hostAddress} on ${clientSocket.localAddress?.hostAddress} during WIRED_USB mode")
+                        try { clientSocket.close() } catch (_: Exception) {}
+                        continue
                     }
                     log("Accepted RTSP connection from ${clientSocket.remoteSocketAddress}")
                     val previous = activeSocket
@@ -820,6 +847,7 @@ class RtspServer(
             val sessionVal = sessionLine.substringAfter(":").trim().substringBefore(";")
             currentSessionId = sessionVal
             _engineState.value = _engineState.value.copy(sessionId = sessionVal)
+            onPeerSetupCompleted?.invoke(remoteIp)
             log(">>> Stage 7 Part 1 Complete: Received Session ID: '$sessionVal'! Now sending M7 (PLAY)...")
 
             // Send Stage 7 Part 2: M7 (PLAY)
@@ -881,17 +909,30 @@ class RtspServer(
         log(">>> Dispatched M7 (PLAY):\n$m7")
     }
 
-    private fun isAllowedPresentationUrl(url: String, remoteIp: String): Boolean {
+    private fun isLoopbackHost(host: String): Boolean {
+        val normalized = host.substringBefore("%").trim().lowercase()
+        return normalized == "localhost" ||
+            normalized == "127.0.0.1" ||
+            normalized == "::1" ||
+            normalized == "0:0:0:0:0:0:0:1"
+    }
+
+    internal fun isAllowedPresentationUrl(url: String, remoteIp: String): Boolean {
         return try {
             val host = URI(url).host ?: return false
-            host.equals(remoteIp, ignoreCase = true) || host == "localhost" || host == "127.0.0.1"
+            if (host.equals(remoteIp, ignoreCase = true)) return true
+            isLoopbackHost(remoteIp) && isLoopbackHost(host)
         } catch (_: Exception) {
             false
         }
     }
 
     private fun resolveStreamUrl(remoteIp: String): String {
-        return if (currentPresentationUrl.startsWith("rtsp://", ignoreCase = true) && !currentPresentationUrl.contains("localhost")) {
+        val urlHasLoopback = currentPresentationUrl.contains("localhost", ignoreCase = true) ||
+            currentPresentationUrl.contains("127.0.0.1")
+        val canUsePresentedUrl = currentPresentationUrl.startsWith("rtsp://", ignoreCase = true) &&
+            (!urlHasLoopback || isLoopbackHost(remoteIp))
+        return if (canUsePresentedUrl) {
             if (currentPresentationUrl.endsWith("/streamid=0")) {
                 currentPresentationUrl
             } else {

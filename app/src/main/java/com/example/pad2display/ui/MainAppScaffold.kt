@@ -79,6 +79,7 @@ fun MainAppScaffold(
     val activeDecoderName = service?.activeDecoderName?.collectAsState()?.value ?: "c2.qti.avc.decoder"
     val networkStatus = service?.networkStatus?.collectAsState()?.value
     val reconnectAttempts = service?.reconnectAttempts?.collectAsState()?.value ?: 0
+    val usbTetherIp = service?.usbTetherIp?.collectAsState()?.value
 
     val isStreaming = connectionState == ConnectionState.STREAMING
 
@@ -216,6 +217,7 @@ fun MainAppScaffold(
                                     rtspState.isRunning && tcpMediaStats.isRunning
                             },
                             isWfdBeaconActive = isWfdBeaconActive,
+                            usbTetherIp = usbTetherIp,
                             onSelectMode = { mode -> service?.setConnectionMode(mode) },
                             onToggleDiscoverable = onToggleDiscoverable,
                             onNavigateTab = { currentTab = it },
@@ -285,6 +287,7 @@ fun MainAppScaffold(
                             reconnectAttempts = reconnectAttempts,
                             streamFps = streamFps,
                             isWfdBeaconActive = isWfdBeaconActive,
+                            usbTetherIp = usbTetherIp,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },
                             onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }

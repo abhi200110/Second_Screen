@@ -88,6 +88,7 @@ fun HomeScreen(
     isDiscoverable: Boolean = true,
     isDiscoveryActive: Boolean = true,
     isWfdBeaconActive: Boolean = false,
+    usbTetherIp: String? = null,
     onSelectMode: (MirrorConnectionMode) -> Unit,
     onToggleDiscoverable: (Boolean) -> Unit = {},
     onNavigateTab: (NavTab) -> Unit,
@@ -178,7 +179,8 @@ fun HomeScreen(
                         text = when (connectionMode) {
                             MirrorConnectionMode.INFRASTRUCTURE_MICE -> "WLAN · 5 GHz (MS-MICE)"
                             MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
-                            MirrorConnectionMode.WIRED_USB -> "USB-C ADB Tunnel"
+                            MirrorConnectionMode.WIRED_USB ->
+                                if (usbTetherIp != null) "USB Tethering ($usbTetherIp)" else "USB-C Cable (Tether / ADB)"
                         },
                         color = LovableTheme.colors.muted,
                         fontSize = 10.sp,
@@ -523,7 +525,11 @@ fun HomeScreen(
                     val hintText = when {
                         !isDiscoverable -> "All discovery & stream ports closed until toggled ON"
                         connectionMode == MirrorConnectionMode.WIRED_USB ->
-                            "ADB USB Tunnel ready (:7236 / :19001) • Start Windows USB Sender"
+                            if (usbTetherIp != null) {
+                                "USB Tether active ($usbTetherIp :7236 / :19001) • No USB Debugging needed"
+                            } else {
+                                "Turn ON USB Tethering (No ADB) or connect USB Debugging (:7236 / :19001)"
+                            }
                         connectionMode == MirrorConnectionMode.DIRECT_P2P -> {
                             if (isWfdBeaconActive) {
                                 "P2P WFD beacon active (:7236) • Ready for Win + K"
@@ -736,7 +742,12 @@ fun HomeScreen(
                     ConnectionStepPill(
                         stepNumber = "1",
                         title = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Plug USB-C" else "Win + K",
-                        description = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Connect cable with USB Debugging enabled" else "Press Windows + K on your PC to open Cast",
+                        description = if (connectionMode == MirrorConnectionMode.WIRED_USB) {
+                            if (usbTetherIp != null) "USB Tether active at $usbTetherIp"
+                            else "Enable USB Tethering (No ADB) or USB Debugging"
+                        } else {
+                            "Press Windows + K on your PC to open Cast"
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     ConnectionStepPill(
@@ -832,28 +843,46 @@ fun HomeScreen(
             onDismissRequest = { showGuideDialog = false },
             title = {
                 Text(
-                    text = "How to Connect from Windows",
+                    text = if (connectionMode == MirrorConnectionMode.WIRED_USB) "How to Connect over USB-C" else "How to Connect from Windows",
                     fontWeight = FontWeight.Bold,
                     color = LovableTheme.colors.foreground
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "1. On your Windows PC, press Win + K (Cast / Project).",
-                        fontSize = 13.sp,
-                        color = LovableTheme.colors.foreground
-                    )
-                    Text(
-                        text = "2. Select 'OnePlus Pad 2' from the wireless display list.",
-                        fontSize = 13.sp,
-                        color = LovableTheme.colors.foreground
-                    )
-                    Text(
-                        text = "3. Check 'Allow mouse, keyboard, touch, and pen input' for multi-touch control.",
-                        fontSize = 13.sp,
-                        color = LovableTheme.colors.foreground
-                    )
+                    if (connectionMode == MirrorConnectionMode.WIRED_USB) {
+                        Text(
+                            text = "1. Connect USB-C cable and turn ON USB Tethering in tablet Settings (no USB Debugging needed), or use USB Debugging (ADB).",
+                            fontSize = 13.sp,
+                            color = LovableTheme.colors.foreground
+                        )
+                        Text(
+                            text = "2. Run SecondScreen USB Sender on your Windows PC (tools\\usb-sender).",
+                            fontSize = 13.sp,
+                            color = LovableTheme.colors.foreground
+                        )
+                        Text(
+                            text = "3. Streaming starts over USB TCP :19001 with multi-touch input back to Windows.",
+                            fontSize = 13.sp,
+                            color = LovableTheme.colors.foreground
+                        )
+                    } else {
+                        Text(
+                            text = "1. On your Windows PC, press Win + K (Cast / Project).",
+                            fontSize = 13.sp,
+                            color = LovableTheme.colors.foreground
+                        )
+                        Text(
+                            text = "2. Select 'OnePlus Pad 2' from the wireless display list.",
+                            fontSize = 13.sp,
+                            color = LovableTheme.colors.foreground
+                        )
+                        Text(
+                            text = "3. Check 'Allow mouse, keyboard, touch, and pen input' for multi-touch control.",
+                            fontSize = 13.sp,
+                            color = LovableTheme.colors.foreground
+                        )
+                    }
                 }
             },
             confirmButton = {

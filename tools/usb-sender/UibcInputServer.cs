@@ -6,29 +6,42 @@ using System.Runtime.InteropServices;
 namespace SecondScreenUsbSender;
 
 /// <summary>
-/// Receives WFD UIBC HIDC & Generic packets from Android over `adb reverse tcp:50000 tcp:50000`
-/// and injects touch/mouse actions onto the captured Windows display bounds via Win32 SendInput.
+/// Receives WFD UIBC HIDC & Generic packets from Android (via `adb reverse tcp:50000`
+/// or directly over USB Tethering RNDIS/NCM) and injects touch/mouse actions onto the
+/// captured Windows display bounds via Win32 SendInput.
 /// </summary>
 internal sealed class UibcInputServer : IDisposable
 {
     private readonly int _port;
     private readonly Rectangle _targetMonitorBounds;
+    private readonly IPAddress _bindAddress;
+    private readonly IPAddress _allowedPeerIp;
     private readonly CancellationTokenSource _cts = new();
+    private readonly object _inputLock = new();
     private TcpListener? _listener;
+    private TcpClient? _activeClient;
     private Task? _acceptTask;
     private bool _isLeftButtonDown;
+    private long _eventsInjected;
 
-    public long EventsInjected { get; private set; }
+    public long EventsInjected => Interlocked.Read(ref _eventsInjected);
+    public volatile bool HasConnectedClient;
 
-    public UibcInputServer(int port, Rectangle targetMonitorBounds)
+    public UibcInputServer(
+        int port,
+        Rectangle targetMonitorBounds,
+        IPAddress? bindAddress = null,
+        IPAddress? allowedPeerIp = null)
     {
         _port = port;
         _targetMonitorBounds = targetMonitorBounds;
+        _bindAddress = bindAddress ?? IPAddress.Loopback;
+        _allowedPeerIp = allowedPeerIp ?? IPAddress.Loopback;
     }
 
     public void Start()
     {
-        _listener = new TcpListener(IPAddress.Loopback, _port);
+        _listener = new TcpListener(_bindAddress, _port);
         _listener.Start();
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
     }
@@ -40,8 +53,26 @@ internal sealed class UibcInputServer : IDisposable
             try
             {
                 var client = await _listener.AcceptTcpClientAsync(ct);
+                var remoteAddr = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                if (remoteAddr == null || !NormalizeIpv4(remoteAddr).Equals(NormalizeIpv4(_allowedPeerIp)))
+                {
+                    Console.Error.WriteLine($"[UIBC] Rejected unauthorized UIBC connection from {remoteAddr}");
+                    client.Dispose();
+                    continue;
+                }
+
+                TcpClient? prev;
+                lock (_inputLock)
+                {
+                    ReleaseLeftButtonIfPressedLocked();
+                    prev = _activeClient;
+                    _activeClient = client;
+                }
+                try { prev?.Dispose(); } catch { }
+
                 client.NoDelay = true;
-                _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+                HasConnectedClient = true;
+                _ = HandleClientSafeAsync(client, ct);
             }
             catch (OperationCanceledException)
             {
@@ -52,6 +83,46 @@ internal sealed class UibcInputServer : IDisposable
                 if (!ct.IsCancellationRequested) await Task.Delay(200, ct);
             }
         }
+    }
+
+    private static IPAddress NormalizeIpv4(IPAddress addr) =>
+        addr.IsIPv4MappedToIPv6 ? addr.MapToIPv4() : addr;
+
+    private async Task HandleClientSafeAsync(TcpClient client, CancellationToken ct)
+    {
+        try
+        {
+            await HandleClientAsync(client, ct);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException || ex is SocketException || ex is ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[UIBC] Client error: {ex.Message}");
+        }
+        finally
+        {
+            lock (_inputLock)
+            {
+                ReleaseLeftButtonIfPressedLocked();
+                if (ReferenceEquals(_activeClient, client))
+                {
+                    _activeClient = null;
+                    HasConnectedClient = false;
+                }
+            }
+        }
+    }
+
+    private void ReleaseLeftButtonIfPressedLocked()
+    {
+        if (!_isLeftButtonDown) return;
+        _isLeftButtonDown = false;
+        SendMouseInput(0, 0, MOUSEEVENTF_LEFTUP);
     }
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
@@ -121,20 +192,23 @@ internal sealed class UibcInputServer : IDisposable
         var absX = (int)Math.Round(((pixelX - virtLeft) * 65535.0) / virtW);
         var absY = (int)Math.Round(((pixelY - virtTop) * 65535.0) / virtH);
 
-        uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-        if (isDown && !_isLeftButtonDown)
+        lock (_inputLock)
         {
-            flags |= MOUSEEVENTF_LEFTDOWN;
-            _isLeftButtonDown = true;
-        }
-        else if (!isDown && _isLeftButtonDown)
-        {
-            flags |= MOUSEEVENTF_LEFTUP;
-            _isLeftButtonDown = false;
-        }
+            uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+            if (isDown && !_isLeftButtonDown)
+            {
+                flags |= MOUSEEVENTF_LEFTDOWN;
+                _isLeftButtonDown = true;
+            }
+            else if (!isDown && _isLeftButtonDown)
+            {
+                flags |= MOUSEEVENTF_LEFTUP;
+                _isLeftButtonDown = false;
+            }
 
-        SendMouseInput(absX, absY, flags);
-        EventsInjected++;
+            SendMouseInput(absX, absY, flags);
+        }
+        Interlocked.Increment(ref _eventsInjected);
     }
 
     private void InjectMouseRelative(byte buttons, int dx, int dy)
@@ -142,8 +216,11 @@ internal sealed class UibcInputServer : IDisposable
         uint flags = MOUSEEVENTF_MOVE;
         if ((buttons & 0x02) != 0) flags |= MOUSEEVENTF_RIGHTDOWN;
         else if ((buttons & 0x02) == 0 && dx == 0 && dy == 0) flags |= MOUSEEVENTF_RIGHTUP;
-        SendMouseInput(dx, dy, flags);
-        EventsInjected++;
+        lock (_inputLock)
+        {
+            SendMouseInput(dx, dy, flags);
+        }
+        Interlocked.Increment(ref _eventsInjected);
     }
 
     private static void SendMouseInput(int dx, int dy, uint flags)
@@ -171,6 +248,15 @@ internal sealed class UibcInputServer : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        TcpClient? active;
+        lock (_inputLock)
+        {
+            ReleaseLeftButtonIfPressedLocked();
+            active = _activeClient;
+            _activeClient = null;
+            HasConnectedClient = false;
+        }
+        try { active?.Dispose(); } catch { }
         try { _listener?.Stop(); } catch { }
         _cts.Dispose();
     }
