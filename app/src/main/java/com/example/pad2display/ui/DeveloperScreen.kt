@@ -296,7 +296,11 @@ fun DeveloperScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "MS-MICE" else "Direct P2P",
+                            text = when (connectionMode) {
+                                MirrorConnectionMode.INFRASTRUCTURE_MICE -> "MS-MICE"
+                                MirrorConnectionMode.DIRECT_P2P -> "Direct P2P"
+                                MirrorConnectionMode.WIRED_USB -> "Wired USB"
+                            },
                             color = LovableTheme.colors.foreground,
                             fontSize = 13.sp,
                             fontFamily = FontFamily.Monospace
@@ -405,12 +409,20 @@ fun DeveloperScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         LovableReadout("State", connectionState.name)
-                        LovableReadout("Active Mode", if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "Wi-Fi Router (MS-MICE)" else "Direct 802.11 P2P")
+                        LovableReadout(
+                            "Active Mode",
+                            when (connectionMode) {
+                                MirrorConnectionMode.INFRASTRUCTURE_MICE -> "Wi-Fi Router (MS-MICE)"
+                                MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
+                                MirrorConnectionMode.WIRED_USB -> "Wired USB (ADB)"
+                            }
+                        )
                         LovableReadout("Source Host", if (isStreaming) rtspState.remoteAddress else "None (Waiting for Cast)")
                         LovableReadout("mDNS Discovery", if (miceDiscoveryState.isAdvertising) "ACTIVE (:7250)" else "IDLE")
                         LovableReadout(
                             "WFD Sink Beacon",
                             when {
+                                connectionMode == MirrorConnectionMode.WIRED_USB -> "USB TUNNEL (:7236 / :19001)"
                                 connectionMode != MirrorConnectionMode.DIRECT_P2P -> "INFRASTRUCTURE"
                                 isWfdBeaconActive -> "ACTIVE (UID 2000 :7236)"
                                 else -> "INACTIVE (Shell Helper needed)"
@@ -442,11 +454,17 @@ fun DeveloperScreen(
                         title = "RTP MEDIA TRANSPORT",
                         modifier = Modifier.weight(1f)
                     ) {
-                        LovableReadout("RTP Port", "UDP/${rtpStats.boundPort}")
+                        LovableReadout(
+                            "Media Port",
+                            if (connectionMode == MirrorConnectionMode.WIRED_USB) "TCP/${rtpStats.boundPort}" else "UDP/${rtpStats.boundPort}"
+                        )
                         LovableReadout("Packets Received", "${rtpStats.packetsReceived}")
                         LovableReadout("Data Ingest", "$mbsReceived MB")
                         LovableReadout("Live Bitrate", "${rtpStats.bitrateMbps} Mbps")
-                        LovableReadout("Payload Type", "PT=33 (MPEG-TS)")
+                        LovableReadout(
+                            "Payload Type",
+                            if (connectionMode == MirrorConnectionMode.WIRED_USB) "Framed MPEG-TS (USB)" else "PT=33 (MPEG-TS)"
+                        )
                     }
 
                     // Group 4: Hardware Decoder

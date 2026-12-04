@@ -17,5 +17,10 @@ enum class MirrorConnectionMode(
         title = "Direct P2P Mode (Wi-Fi Direct)",
         subtitle = "Offline direct connection • No router needed • Pure 802.11 Direct",
         badge = "OFFLINE"
+    ),
+    WIRED_USB(
+        title = "Wired USB Mode (ADB)",
+        subtitle = "Ultra-low latency USB-C tunnel • Zero Wi-Fi • Up to 3K 60 FPS",
+        badge = "WIRED"
     )
 }

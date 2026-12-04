@@ -20,9 +20,11 @@ import com.example.pad2display.MainActivity
 import com.example.pad2display.R
 import com.example.pad2display.media.AudioPlayer
 import com.example.pad2display.media.DEFAULT_RTP_PORT
+import com.example.pad2display.media.DEFAULT_USB_TCP_PORT
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.RtpReceiver
 import com.example.pad2display.media.RtpReceiverStats
+import com.example.pad2display.media.TcpMediaReceiver
 import com.example.pad2display.media.TsDemuxer
 import com.example.pad2display.media.VideoDecoder
 import com.example.pad2display.media.VideoFormatInfo
@@ -89,6 +91,8 @@ class SecondScreenService : Service() {
         private set
     lateinit var rtpReceiver: RtpReceiver
         private set
+    lateinit var tcpMediaReceiver: TcpMediaReceiver
+        private set
     lateinit var rtspServer: RtspServer
         private set
     lateinit var miceDiscovery: MiceDiscoveryService
@@ -122,8 +126,10 @@ class SecondScreenService : Service() {
     // Pass-through flows for UI consumption
     val rtspState: StateFlow<RtspEngineState>
         get() = rtspServer.serverState
-    val rtpStats: StateFlow<RtpReceiverStats>
-        get() = rtpReceiver.stats
+    private val _activeStreamStats = MutableStateFlow(RtpReceiverStats())
+    val rtpStats: StateFlow<RtpReceiverStats> = _activeStreamStats.asStateFlow()
+    val tcpMediaStats: StateFlow<RtpReceiverStats>
+        get() = tcpMediaReceiver.stats
     val videoFormat: StateFlow<VideoFormatInfo?>
         get() = videoDecoder.activeFormat
     val miceDiscoveryState: StateFlow<MiceDiscoveryState>
@@ -226,6 +232,9 @@ class SecondScreenService : Service() {
             rtpReceiver.release()
         } catch (_: Exception) {}
         try {
+            tcpMediaReceiver.release()
+        } catch (_: Exception) {}
+        try {
             videoDecoder.release()
         } catch (_: Exception) {}
         try {
@@ -251,18 +260,22 @@ class SecondScreenService : Service() {
             addLog(logMsg)
         }.apply {
             onNetworkLost = {
-                addLog("Wi-Fi network connection lost! Marking session INTERRUPTED...")
-                if (_connectionState.value == ConnectionState.STREAMING) {
-                    _connectionState.value = ConnectionState.INTERRUPTED
-                    try { uibcManager.disconnect() } catch (_: Exception) {}
-                    try { audioPlayer.stop() } catch (_: Exception) {}
-                    rtspServer.stop()
-                    rtpReceiver.stop()
-                    videoDecoder.releaseCodec()
-                } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
-                    _connectionState.value = ConnectionState.INTERRUPTED
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB) {
+                    addLog("Wi-Fi lost — ignored while Wired USB mode is active")
+                } else {
+                    addLog("Wi-Fi network connection lost! Marking session INTERRUPTED...")
+                    if (_connectionState.value == ConnectionState.STREAMING) {
+                        _connectionState.value = ConnectionState.INTERRUPTED
+                        try { uibcManager.disconnect() } catch (_: Exception) {}
+                        try { audioPlayer.stop() } catch (_: Exception) {}
+                        rtspServer.stop()
+                        rtpReceiver.stop()
+                        videoDecoder.releaseCodec()
+                    } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
+                        _connectionState.value = ConnectionState.INTERRUPTED
+                    }
+                    updateNotification()
                 }
-                updateNotification()
             }
 
             onNetworkRestored = { newIp ->
@@ -322,20 +335,39 @@ class SecondScreenService : Service() {
             }
         }
 
+        // Wired USB TCP Media Receiver (loopback TCP port 19001 via ADB forward)
+        tcpMediaReceiver = TcpMediaReceiver(port = DEFAULT_USB_TCP_PORT) { logMsg ->
+            addLog(logMsg)
+        }.apply {
+            onDataPacket = { data, offset, len ->
+                tsDemuxer.processRtpPayload(data, offset, len)
+            }
+        }
+
         // RTSP Server (Port 7236)
         rtspServer = RtspServer(
             context = this,
             defaultPort = DEFAULT_RTSP_PORT,
             rtpPort = DEFAULT_RTP_PORT,
             onStreamStarted = { remoteIp, port ->
-                addLog(">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port...")
+                val isUsb = _connectionMode.value == MirrorConnectionMode.WIRED_USB
+                addLog(
+                    if (isUsb) ">>> Wired USB media pipeline triggered! Listening on loopback TCP/$DEFAULT_USB_TCP_PORT..."
+                    else ">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port..."
+                )
                 reconnectJob?.cancel()
                 reconnectJob = null
                 activePeerIp = remoteIp
                 _reconnectAttempts.value = 0
                 tsDemuxer.reset()
-                rtpReceiver.expectedSenderIp = remoteIp
-                rtpReceiver.start()
+                if (isUsb) {
+                    rtpReceiver.stop()
+                    tcpMediaReceiver.start()
+                } else {
+                    tcpMediaReceiver.stop()
+                    rtpReceiver.expectedSenderIp = remoteIp
+                    rtpReceiver.start()
+                }
                 audioPlayer.start()
                 _connectionState.value = ConnectionState.STREAMING
                 updateNotification()
@@ -347,11 +379,12 @@ class SecondScreenService : Service() {
                 }
             },
             onStreamStopped = {
-                addLog("Media stream stopped. Resetting RTP receiver and decoder...")
+                addLog("Media stream stopped. Resetting media receiver and decoder...")
                 activePeerIp = null
                 uibcManager.onDisabled()
                 rtpReceiver.expectedSenderIp = null
                 rtpReceiver.stop()
+                tcpMediaReceiver.stop()
                 audioPlayer.stop()
                 videoDecoder.resetSession()
 
@@ -433,6 +466,21 @@ class SecondScreenService : Service() {
     }
 
     private fun startStateObservers() {
+        // Keep unified stream stats flow synchronized with active transport (UDP RTP vs USB TCP)
+        serviceScope.launch {
+            rtpReceiver.stats.collect { s ->
+                if (_connectionMode.value != MirrorConnectionMode.WIRED_USB) {
+                    _activeStreamStats.value = s
+                }
+            }
+        }
+        serviceScope.launch {
+            tcpMediaReceiver.stats.collect { s ->
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB) {
+                    _activeStreamStats.value = s
+                }
+            }
+        }
         // Track RTSP handshake state transitions
         serviceScope.launch {
             rtspServer.serverState.collect { rState ->
@@ -461,8 +509,8 @@ class SecondScreenService : Service() {
             while (isActive) {
                 delay(2000)
                 if (_connectionState.value == ConnectionState.STREAMING) {
-                    val currentPackets = rtpReceiver.stats.value.packetsReceived
-                    val currentBitrate = rtpReceiver.stats.value.bitrateMbps
+                    val currentPackets = _activeStreamStats.value.packetsReceived
+                    val currentBitrate = _activeStreamStats.value.bitrateMbps
                     val currentRendered = videoDecoder.framesRenderedCount
 
                     // 1. Packet flow stall detection
@@ -553,6 +601,7 @@ class SecondScreenService : Service() {
             try { audioPlayer.stop() } catch (_: Exception) {}
             rtspServer.stop()
             rtpReceiver.stop()
+            tcpMediaReceiver.stop()
             videoDecoder.resetSession()
             updateNotification()
         } else {
@@ -597,6 +646,8 @@ class SecondScreenService : Service() {
             MirrorConnectionMode.INFRASTRUCTURE_MICE -> {
                 addLog(if (force) "Refreshing MS-MICE discoverability (mDNS + TCP 7250 + RTSP 7236)..." else "Starting MS-MICE listeners (mDNS + TCP 7250 + RTSP 7236)...")
                 _connectionState.value = ConnectionState.DISCOVERING
+                rtspServer.isWiredUsbMode = false
+                tcpMediaReceiver.stop()
                 if (force) {
                     miceDiscovery.restartAdvertising("OnePlus Pad 2")
                 } else {
@@ -608,9 +659,21 @@ class SecondScreenService : Service() {
             MirrorConnectionMode.DIRECT_P2P -> {
                 addLog(if (force) "Refreshing Direct P2P listener (RTSP 7236)..." else "Starting Direct P2P listener (RTSP 7236)...")
                 _connectionState.value = ConnectionState.DISCOVERING
+                rtspServer.isWiredUsbMode = false
+                tcpMediaReceiver.stop()
                 miceDiscovery.stopAdvertising()
                 miceServer.stop()
                 rtspServer.start(DEFAULT_RTSP_PORT)
+            }
+            MirrorConnectionMode.WIRED_USB -> {
+                addLog("Starting Wired USB Mode (RTSP :7236 + MPEG-TS TCP :$DEFAULT_USB_TCP_PORT)...")
+                _connectionState.value = ConnectionState.DISCOVERING
+                miceDiscovery.stopAdvertising()
+                miceServer.stop()
+                rtpReceiver.stop()
+                rtspServer.isWiredUsbMode = true
+                rtspServer.start(DEFAULT_RTSP_PORT)
+                tcpMediaReceiver.start()
             }
         }
         updateNotification()
@@ -639,6 +702,7 @@ class SecondScreenService : Service() {
         } catch (_: Exception) {}
         rtspServer.stop()
         rtpReceiver.stop()
+        tcpMediaReceiver.stop()
         videoDecoder.resetSession()
         if (_isDiscoverable.value) {
             restartActiveMode()
@@ -765,7 +829,7 @@ class SecondScreenService : Service() {
     private fun buildNotification(): Notification {
         val state = _connectionState.value
         val format = if (::videoDecoder.isInitialized) videoDecoder.activeFormat.value else null
-        val stats = if (::rtpReceiver.isInitialized) rtpReceiver.stats.value else null
+        val stats = _activeStreamStats.value
 
         val title = when (state) {
             ConnectionState.STREAMING -> "Wireless Display Active"
@@ -780,8 +844,8 @@ class SecondScreenService : Service() {
         val text = when (state) {
             ConnectionState.STREAMING -> {
                 val res = format?.displayString ?: _resolutionPreference.value.title.substringBefore(" ")
-                val mbps = stats?.bitrateMbps ?: 0.0
-                val pkts = stats?.packetsReceived ?: 0
+                val mbps = stats.bitrateMbps
+                val pkts = stats.packetsReceived
                 "$res • $mbps Mbps • $pkts pkts"
             }
             ConnectionState.DISCOVERING -> {
