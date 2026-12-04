@@ -45,6 +45,7 @@ internal sealed class MfH264Encoder : IDisposable
     private ICodecAPI? _codecApi;
     private bool _mfStarted;
     private bool _hasCapturedFrame;
+    private bool _warnedCaptureFallback;
     private long _frameIndex;
     private volatile bool _forceKeyframe;
 
@@ -148,8 +149,13 @@ internal sealed class MfH264Encoder : IDisposable
             }
             _hasCapturedFrame = true;
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (System.ComponentModel.Win32Exception ex)
         {
+            if (!_warnedCaptureFallback)
+            {
+                _warnedCaptureFallback = true;
+                Console.WriteLine($"[WARN] Desktop screen capture unavailable ({ex.Message}). Run from an interactive Windows desktop terminal (not a background runner) to mirror your live screen.");
+            }
             // Expected on lock screen, UAC secure desktop, or non-interactive sessions.
             // Preserve last frame if available, or render a valid standby frame so H.264 stays live.
             if (!_hasCapturedFrame)
@@ -297,10 +303,16 @@ internal sealed class MfH264Encoder : IDisposable
 
     private void DrawStandbyFrame()
     {
-        _captureGraphics.Clear(Color.FromArgb(11, 17, 32));
+        _captureGraphics.Clear(Color.FromArgb(14, 23, 42));
         using var accentBrush = new SolidBrush(Color.FromArgb(56, 189, 248));
-        var barX = (int)((_frameIndex * 18) % Math.Max(1, _width - 240));
-        _captureGraphics.FillRectangle(accentBrush, barX, _height / 2 - 4, 240, 8);
+        using var textBrush = new SolidBrush(Color.FromArgb(241, 245, 249));
+        using var subBrush = new SolidBrush(Color.FromArgb(148, 163, 184));
+        using var titleFont = new Font("Segoe UI", 28, FontStyle.Bold);
+        using var subFont = new Font("Segoe UI", 16, FontStyle.Regular);
+        _captureGraphics.DrawString("SecondScreen USB — Desktop Capture Unavailable", titleFont, textBrush, 80, _height / 2f - 70);
+        _captureGraphics.DrawString("Unlock Windows or run from an interactive VS Code / Windows Terminal.", subFont, subBrush, 80, _height / 2f - 18);
+        var barX = (int)((_frameIndex * 18) % Math.Max(1, _width - 360));
+        _captureGraphics.FillRectangle(accentBrush, barX, _height / 2 + 40, 360, 10);
     }
 
     private static unsafe void ConvertBitmapToNv12(Bitmap bmp, byte[] nv12, int width, int height)
