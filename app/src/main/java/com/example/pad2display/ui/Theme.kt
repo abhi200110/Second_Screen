@@ -45,7 +45,7 @@ data class LovableColors(
     val isDark: Boolean
 )
 
-// Lovable Day Mode Palette (Clean, bright, airy workspace)
+// Lovable Day Mode Palette (Clean, airy workspace with Sky-Blue primary accent per .mockup f1eacb1)
 val LovableLightColors = LovableColors(
     background = Color(0xFFF8F9FA),
     panel = Color(0xFFFFFFFF),
@@ -53,8 +53,8 @@ val LovableLightColors = LovableColors(
     line = Color(0xFFE2E5E9),
     foreground = Color(0xFF1E2028),
     muted = Color(0xFF6C7280),
-    primary = Color(0xFF5B4DE6),
-    primaryLight = Color(0xFF7C6EF7),
+    primary = Color(0xFF1496DB),
+    primaryLight = Color(0xFF47BFE6),
     primaryForeground = Color(0xFFFFFFFF),
     accent = Color(0xFF059669),
     accentBg = Color(0xFFD1FAE5),
@@ -62,11 +62,11 @@ val LovableLightColors = LovableColors(
     warnBg = Color(0xFFFEF3C7),
     danger = Color(0xFFDC2626),
     dangerBg = Color(0xFFFEE2E2),
-    future = Color(0xFF6366F1),
+    future = Color(0xFF4E6EB8),
     isDark = false
 )
 
-// Lovable Night Mode Palette (Deep, calm slate)
+// Lovable Night Mode Palette (Deep calm slate with luminous Sky-Blue accent per .mockup f1eacb1)
 val LovableDarkColors = LovableColors(
     background = Color(0xFF161822),
     panel = Color(0xFF1F2230),
@@ -74,8 +74,8 @@ val LovableDarkColors = LovableColors(
     line = Color(0xFF373C50),
     foreground = Color(0xFFF1F2F6),
     muted = Color(0xFF969AB0),
-    primary = Color(0xFF7C6EF7),
-    primaryLight = Color(0xFF9386F9),
+    primary = Color(0xFF56BDF2),
+    primaryLight = Color(0xFF83D4ED),
     primaryForeground = Color(0xFF161822),
     accent = Color(0xFF34D399),
     accentBg = Color(0xFF064E3B),
@@ -83,7 +83,7 @@ val LovableDarkColors = LovableColors(
     warnBg = Color(0xFF78350F),
     danger = Color(0xFFF87171),
     dangerBg = Color(0xFF7F1D1D),
-    future = Color(0xFF818CF8),
+    future = Color(0xFF819FD6),
     isDark = true
 )
 

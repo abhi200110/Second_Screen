@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,7 +53,7 @@ val VideoFormatInfo.dimensionsLabel: String
 @Composable
 fun LovablePanel(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 10.dp,
     backgroundColor: Color = LovableTheme.colors.panel,
     borderColor: Color = LovableTheme.colors.line,
     content: @Composable () -> Unit
@@ -171,7 +172,7 @@ fun <T> LovableSegmentedControl(
 ) {
     Surface(
         color = LovableTheme.colors.panel2,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, LovableTheme.colors.line),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -197,9 +198,9 @@ fun <T> LovableSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .height(38.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(bgColor)
-                        .then(if (borderStroke != null) Modifier.border(borderStroke, RoundedCornerShape(8.dp)) else Modifier)
+                        .then(if (borderStroke != null) Modifier.border(borderStroke, RoundedCornerShape(6.dp)) else Modifier)
                         .clickable { onOptionSelected(option) },
                     contentAlignment = Alignment.Center
                 ) {
@@ -235,14 +236,17 @@ fun LovableReadout(
             text = label,
             color = LovableTheme.colors.muted,
             fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(end = 12.dp)
         )
         Text(
             text = value,
             color = LovableTheme.colors.foreground,
             fontSize = 12.sp,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -310,7 +314,7 @@ fun LovableToggle(
 ) {
     Surface(
         color = LovableTheme.colors.panel2,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, LovableTheme.colors.line),
         modifier = modifier
             .fillMaxWidth()

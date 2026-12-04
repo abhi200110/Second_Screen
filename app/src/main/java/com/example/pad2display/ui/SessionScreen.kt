@@ -127,7 +127,7 @@ fun SessionScreen(
                     Button(
                         onClick = { onNavigateTab(NavTab.OVERVIEW) },
                         colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Home,
@@ -135,7 +135,7 @@ fun SessionScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Go to Overview", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Find a PC", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -186,7 +186,7 @@ fun SessionScreen(
                     ) {
                         Surface(
                             color = LovableTheme.colors.panel2,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, LovableTheme.colors.line),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -205,7 +205,7 @@ fun SessionScreen(
 
                         Surface(
                             color = LovableTheme.colors.panel2,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, LovableTheme.colors.line),
                             modifier = Modifier.weight(1f)
                         ) {

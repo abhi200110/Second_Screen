@@ -14,12 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -29,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,20 +73,16 @@ fun SecondScreenTopBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(LovableTheme.colors.primary, LovableTheme.colors.primaryLight)
-                            )
-                        ),
+                        .background(LovableTheme.colors.primary),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Tv,
+                        imageVector = Icons.Outlined.Cast,
                         contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        tint = LovableTheme.colors.primaryForeground,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -123,56 +117,47 @@ fun SecondScreenTopBar(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Tablet / Landscape Pill Navigation Bar
+            // Tablet / Landscape Flat Navigation Bar (matching .mockup AppShell.tsx)
             if (showTabletNav) {
-                Surface(
-                    color = LovableTheme.colors.panel2,
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, LovableTheme.colors.line),
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        NavTab.entries
-                            .filter { showDiagnosticsTab || it != NavTab.DIAGNOSTICS }
-                            .forEach { tab ->
-                            val isSelected = currentTab == tab
-                            val tabBgColor by animateColorAsState(
-                                targetValue = if (isSelected) LovableTheme.colors.panel else Color.Transparent,
-                                label = "tabBg"
-                            )
-                            val tabTextColor by animateColorAsState(
-                                targetValue = if (isSelected) LovableTheme.colors.primary else LovableTheme.colors.muted,
-                                label = "tabText"
-                            )
-                            val borderStroke = if (isSelected) BorderStroke(1.dp, LovableTheme.colors.line) else null
+                    NavTab.entries
+                        .filter { showDiagnosticsTab || it != NavTab.DIAGNOSTICS }
+                        .forEach { tab ->
+                        val isSelected = currentTab == tab
+                        val tabBgColor by animateColorAsState(
+                            targetValue = if (isSelected) LovableTheme.colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+                            label = "tabBg"
+                        )
+                        val tabTextColor by animateColorAsState(
+                            targetValue = if (isSelected) LovableTheme.colors.primary else LovableTheme.colors.muted,
+                            label = "tabText"
+                        )
 
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(tabBgColor)
-                                    .then(if (borderStroke != null) Modifier.border(borderStroke, RoundedCornerShape(20.dp)) else Modifier)
-                                    .clickable { onTabSelected(tab) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.title,
-                                    tint = tabTextColor,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tab.title,
-                                    color = tabTextColor,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(tabBgColor)
+                                .clickable { onTabSelected(tab) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.title,
+                                tint = tabTextColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tab.title,
+                                color = tabTextColor,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            )
                         }
                     }
                 }
@@ -180,15 +165,15 @@ fun SecondScreenTopBar(
                 Spacer(modifier = Modifier.weight(1f))
             }
 
-            // Connection Status Pill
+            // Connection Status Chip
             Surface(
                 color = LovableTheme.colors.panel2,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, LovableTheme.colors.line),
                 modifier = Modifier.padding(end = 8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LovableStatusDot(
@@ -221,9 +206,9 @@ fun SecondScreenTopBar(
                 onClick = { ThemeState.toggleTheme() },
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(LovableTheme.colors.panel2)
-                    .border(1.dp, LovableTheme.colors.line, CircleShape)
+                    .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(8.dp))
             ) {
                 Icon(
                     imageVector = if (LovableTheme.colors.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,

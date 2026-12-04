@@ -128,7 +128,7 @@ fun MirrorScreen(
                     Button(
                         onClick = { onNavigateTab(NavTab.OVERVIEW) },
                         colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Home,
@@ -136,7 +136,7 @@ fun MirrorScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Go to Overview", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Find a PC", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -146,9 +146,9 @@ fun MirrorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black)
-                    .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(20.dp))
+                    .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(10.dp))
                     .clickable { showControls = !showControls }
             ) {
                 // Live Video Surface View
@@ -197,7 +197,7 @@ fun MirrorScreen(
                         }
 
                         Text(
-                            text = "${videoFormat?.dimensionsLabel ?: "2736 × 1824"} · $streamFps FPS",
+                            text = "${videoFormat?.dimensionsLabel ?: "Waiting for video"} · $streamFps FPS",
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace

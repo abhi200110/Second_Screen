@@ -190,8 +190,8 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(340.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(12.dp))
         ) {
             // Background Image
             Image(
@@ -201,16 +201,25 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Multi-stop Gradient Overlay for Rich Contrast
+            // Directional Scrim Gradient matching .mockup hero-scrim for clear left typography
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xCC0D0F14),
+                                Color(0x880D0F14),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.88f)
+                                Color.Transparent,
+                                Color(0x550D0F14),
+                                Color(0xB80D0F14)
                             )
                         )
                     )
@@ -223,8 +232,8 @@ fun HomeScreen(
                     .padding(16.dp)
             ) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Black.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(8.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
                 ) {
                     Row(
@@ -317,7 +326,7 @@ fun HomeScreen(
                             containerColor = LovableTheme.colors.primary,
                             contentColor = Color.White
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(46.dp)
                     ) {
                         Text(
