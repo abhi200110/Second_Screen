@@ -1,7 +1,9 @@
 package com.example.pad2display.ui
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,163 +63,260 @@ fun SettingsScreen(
 ) {
     val selectedAudioRouting = if (isAudioMuted) "Mute" else "Speaker"
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
     ) {
-        // Top Header
-        Column(modifier = Modifier.padding(bottom = 16.dp)) {
-            Text(
-                text = "Settings",
-                color = LovableTheme.colors.foreground,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Make this workspace yours.",
-                color = LovableTheme.colors.muted,
-                fontSize = 13.sp
-            )
-        }
+        val isWide = maxWidth >= 700.dp
 
-        // Appearance Panel (Theme Mode)
-        LovablePanel(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                LovableLabel(text = "Appearance")
-                Spacer(modifier = Modifier.height(6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            // Top Header
+            Column(modifier = Modifier.padding(bottom = 16.dp)) {
                 Text(
-                    text = "Switch between day and night mode, or follow your device setting.",
+                    text = "Settings",
+                    color = LovableTheme.colors.foreground,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Make this workspace yours.",
                     color = LovableTheme.colors.muted,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LovableSegmentedControl(
-                    options = listOf(AppThemeMode.LIGHT, AppThemeMode.DARK, AppThemeMode.SYSTEM),
-                    selectedOption = ThemeState.themeMode,
-                    onOptionSelected = { ThemeState.themeMode = it },
-                    labelProvider = { mode ->
-                        when (mode) {
-                            AppThemeMode.LIGHT -> "Light"
-                            AppThemeMode.DARK -> "Dark"
-                            AppThemeMode.SYSTEM -> "System"
-                        }
-                    }
+                    fontSize = 13.sp
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Device Profile Panel
-        LovablePanel(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                LovableLabel(text = "Device")
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DeviceInfoRow(label = "Receiver name", value = "OnePlus Pad 2")
-                    DeviceInfoRow(label = "Display panel", value = "11.61″ · 3000 × 2120 @ 144Hz")
-                    DeviceInfoRow(label = "Processor", value = "Snapdragon 8 Gen 3")
-                    DeviceInfoRow(label = "Hardware Decoder", value = "c2.qti.avc / c2.qti.hevc (Qualcomm)")
+            if (isWide) {
+                // Row 1: Appearance + Device (2-column grid matching .mockup md:grid-cols-2)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SettingsAppearancePanel(modifier = Modifier.weight(1f))
+                    SettingsDevicePanel(modifier = Modifier.weight(1f))
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-        // Streaming Preferences Panel
-        LovablePanel(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                LovableLabel(text = "Preferred Resolution")
-                Spacer(modifier = Modifier.height(10.dp))
-                LovableSegmentedControl(
-                    options = listOf(
-                        ResolutionPreference.PAD2_3K_NATIVE,
-                        ResolutionPreference.FHD_1080P,
-                        ResolutionPreference.WUXGA_1200P,
-                        ResolutionPreference.HD_720P
-                    ),
-                    selectedOption = resolutionPreference,
-                    onOptionSelected = onSelectResolution,
-                    labelProvider = { res ->
-                        when (res) {
-                            ResolutionPreference.PAD2_3K_NATIVE -> "3K Native (7:5)"
-                            ResolutionPreference.FHD_1080P -> "1080p (16:9)"
-                            ResolutionPreference.WUXGA_1200P -> "1200p (16:10)"
-                            ResolutionPreference.HD_720P -> "720p"
-                            else -> res.name
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                LovableLabel(text = "Default Scaling")
-                Spacer(modifier = Modifier.height(10.dp))
-                LovableSegmentedControl(
-                    options = listOf(DisplayScaleMode.FIT, DisplayScaleMode.FILL_CROP, DisplayScaleMode.STRETCH),
-                    selectedOption = scaleMode,
-                    onOptionSelected = onSelectScaleMode,
-                    labelProvider = { mode ->
-                        when (mode) {
-                            DisplayScaleMode.FIT -> "Fit (Aspect)"
-                            DisplayScaleMode.FILL_CROP -> "Fill (Zero Bars)"
-                            DisplayScaleMode.STRETCH -> "Stretch"
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                LovableLabel(text = "Audio Routing")
-                Spacer(modifier = Modifier.height(10.dp))
-                LovableSegmentedControl(
-                    options = listOf("Speaker", "Mute"),
-                    selectedOption = selectedAudioRouting,
-                    onOptionSelected = { onToggleAudioMuted(it == "Mute") }
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Behaviour & Touch Ergonomics Panel
-        LovablePanel(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                LovableLabel(text = "Behaviour & Ergonomics")
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LovableToggle(
-                        label = "Keep screen awake while streaming",
-                        checked = keepScreenAwake,
-                        onCheckedChange = onToggleKeepScreenAwake
+                // Row 2: Streaming Preferences + Behaviour & Ergonomics
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SettingsStreamingPanel(
+                        resolutionPreference = resolutionPreference,
+                        scaleMode = scaleMode,
+                        selectedAudioRouting = selectedAudioRouting,
+                        onSelectResolution = onSelectResolution,
+                        onSelectScaleMode = onSelectScaleMode,
+                        onToggleAudioMuted = onToggleAudioMuted,
+                        modifier = Modifier.weight(1f)
                     )
-                    LovableToggle(
-                        label = "Smart Double-Click (Tap to open Windows apps)",
-                        checked = smartDoubleClick,
-                        onCheckedChange = onToggleSmartDoubleClick
-                    )
-                    LovableToggle(
-                        label = "Coordinate stabilization (Anti-finger-jitter)",
-                        checked = doubleTapStabilizer,
-                        onCheckedChange = onToggleDoubleTapStabilizer
-                    )
-                    LovableToggle(
-                        label = "Long-Press right click (Windows context menu)",
-                        checked = longPressRightClick,
-                        onCheckedChange = onToggleLongPressRightClick
-                    )
-                    LovableToggle(
-                        label = "Show developer diagnostics tab",
-                        checked = isDeveloperModeEnabled,
-                        onCheckedChange = onToggleDeveloperMode
+                    SettingsBehaviourPanel(
+                        keepScreenAwake = keepScreenAwake,
+                        smartDoubleClick = smartDoubleClick,
+                        doubleTapStabilizer = doubleTapStabilizer,
+                        longPressRightClick = longPressRightClick,
+                        isDeveloperModeEnabled = isDeveloperModeEnabled,
+                        onToggleKeepScreenAwake = onToggleKeepScreenAwake,
+                        onToggleSmartDoubleClick = onToggleSmartDoubleClick,
+                        onToggleDoubleTapStabilizer = onToggleDoubleTapStabilizer,
+                        onToggleLongPressRightClick = onToggleLongPressRightClick,
+                        onToggleDeveloperMode = onToggleDeveloperMode,
+                        modifier = Modifier.weight(1f)
                     )
                 }
+            } else {
+                SettingsAppearancePanel(modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsDevicePanel(modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsStreamingPanel(
+                    resolutionPreference = resolutionPreference,
+                    scaleMode = scaleMode,
+                    selectedAudioRouting = selectedAudioRouting,
+                    onSelectResolution = onSelectResolution,
+                    onSelectScaleMode = onSelectScaleMode,
+                    onToggleAudioMuted = onToggleAudioMuted,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsBehaviourPanel(
+                    keepScreenAwake = keepScreenAwake,
+                    smartDoubleClick = smartDoubleClick,
+                    doubleTapStabilizer = doubleTapStabilizer,
+                    longPressRightClick = longPressRightClick,
+                    isDeveloperModeEnabled = isDeveloperModeEnabled,
+                    onToggleKeepScreenAwake = onToggleKeepScreenAwake,
+                    onToggleSmartDoubleClick = onToggleSmartDoubleClick,
+                    onToggleDoubleTapStabilizer = onToggleDoubleTapStabilizer,
+                    onToggleLongPressRightClick = onToggleLongPressRightClick,
+                    onToggleDeveloperMode = onToggleDeveloperMode,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsAppearancePanel(modifier: Modifier = Modifier) {
+    LovablePanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            LovableLabel(text = "Appearance")
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Switch between day and night mode, or follow your device setting.",
+                color = LovableTheme.colors.muted,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            LovableSegmentedControl(
+                options = listOf(AppThemeMode.LIGHT, AppThemeMode.DARK, AppThemeMode.SYSTEM),
+                selectedOption = ThemeState.themeMode,
+                onOptionSelected = { ThemeState.themeMode = it },
+                labelProvider = { mode ->
+                    when (mode) {
+                        AppThemeMode.LIGHT -> "Light"
+                        AppThemeMode.DARK -> "Dark"
+                        AppThemeMode.SYSTEM -> "System"
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsDevicePanel(modifier: Modifier = Modifier) {
+    LovablePanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            LovableLabel(text = "Device")
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DeviceInfoRow(label = "Receiver model", value = "${Build.MANUFACTURER} ${Build.MODEL}")
+                DeviceInfoRow(label = "Android OS", value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                DeviceInfoRow(label = "Hardware Decoder", value = "MediaCodec AVC / HEVC Low-Latency")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsStreamingPanel(
+    resolutionPreference: ResolutionPreference,
+    scaleMode: DisplayScaleMode,
+    selectedAudioRouting: String,
+    onSelectResolution: (ResolutionPreference) -> Unit,
+    onSelectScaleMode: (DisplayScaleMode) -> Unit,
+    onToggleAudioMuted: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LovablePanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            LovableLabel(text = "Preferred Resolution")
+            Spacer(modifier = Modifier.height(10.dp))
+            LovableSegmentedControl(
+                options = listOf(
+                    ResolutionPreference.PAD2_3K_NATIVE,
+                    ResolutionPreference.FHD_1080P,
+                    ResolutionPreference.WUXGA_1200P,
+                    ResolutionPreference.HD_720P
+                ),
+                selectedOption = resolutionPreference,
+                onOptionSelected = onSelectResolution,
+                labelProvider = { res ->
+                    when (res) {
+                        ResolutionPreference.PAD2_3K_NATIVE -> "3K Native (7:5)"
+                        ResolutionPreference.FHD_1080P -> "1080p (16:9)"
+                        ResolutionPreference.WUXGA_1200P -> "1200p (16:10)"
+                        ResolutionPreference.HD_720P -> "720p"
+                        else -> res.name
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LovableLabel(text = "Default Scaling")
+            Spacer(modifier = Modifier.height(10.dp))
+            LovableSegmentedControl(
+                options = listOf(DisplayScaleMode.FIT, DisplayScaleMode.FILL_CROP, DisplayScaleMode.STRETCH),
+                selectedOption = scaleMode,
+                onOptionSelected = onSelectScaleMode,
+                labelProvider = { mode ->
+                    when (mode) {
+                        DisplayScaleMode.FIT -> "Fit (Aspect)"
+                        DisplayScaleMode.FILL_CROP -> "Fill (Zero Bars)"
+                        DisplayScaleMode.STRETCH -> "Stretch"
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LovableLabel(text = "Audio Routing")
+            Spacer(modifier = Modifier.height(10.dp))
+            LovableSegmentedControl(
+                options = listOf("Speaker", "Mute"),
+                selectedOption = selectedAudioRouting,
+                onOptionSelected = { onToggleAudioMuted(it == "Mute") }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsBehaviourPanel(
+    keepScreenAwake: Boolean,
+    smartDoubleClick: Boolean,
+    doubleTapStabilizer: Boolean,
+    longPressRightClick: Boolean,
+    isDeveloperModeEnabled: Boolean,
+    onToggleKeepScreenAwake: (Boolean) -> Unit,
+    onToggleSmartDoubleClick: (Boolean) -> Unit,
+    onToggleDoubleTapStabilizer: (Boolean) -> Unit,
+    onToggleLongPressRightClick: (Boolean) -> Unit,
+    onToggleDeveloperMode: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LovablePanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            LovableLabel(text = "Behaviour & Ergonomics")
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LovableToggle(
+                    label = "Keep screen awake while streaming",
+                    checked = keepScreenAwake,
+                    onCheckedChange = onToggleKeepScreenAwake
+                )
+                LovableToggle(
+                    label = "Smart Double-Click (Tap to open Windows apps)",
+                    checked = smartDoubleClick,
+                    onCheckedChange = onToggleSmartDoubleClick
+                )
+                LovableToggle(
+                    label = "Coordinate stabilization (Anti-finger-jitter)",
+                    checked = doubleTapStabilizer,
+                    onCheckedChange = onToggleDoubleTapStabilizer
+                )
+                LovableToggle(
+                    label = "Long-Press right click (Windows context menu)",
+                    checked = longPressRightClick,
+                    onCheckedChange = onToggleLongPressRightClick
+                )
+                LovableToggle(
+                    label = "Show developer diagnostics tab",
+                    checked = isDeveloperModeEnabled,
+                    onCheckedChange = onToggleDeveloperMode
+                )
             }
         }
     }
@@ -227,7 +326,7 @@ fun SettingsScreen(
 private fun DeviceInfoRow(label: String, value: String) {
     Surface(
         color = LovableTheme.colors.panel2,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, LovableTheme.colors.line),
         modifier = Modifier.fillMaxWidth()
     ) {

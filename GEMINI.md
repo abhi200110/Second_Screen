@@ -840,3 +840,12 @@ sequenceDiagram
   - Deduplicated `VideoDecoder` SPS/PPS/VPS extraction logs so parameter sets only log when new or changed rather than on every keyframe.
   - Wired real `isWfdBeaconActive` and `Build.MANUFACTURER`/`Build.MODEL` into `DeveloperScreen.kt`, and replaced dead local toggles in `SessionScreen.kt` with live `keepScreenAwake`, `isAudioMuted`, `isTouchEnabled`, and `resolutionPreference.title` state.
 
+### `.mockup` (`f1eacb1`) UI & Sky-Blue Design Sync (`feature/ui-mockup-sync`)
+- **Theme & Geometry Overhaul (`Theme.kt`, `CommonComponents.kt`, `NavTab.kt`, `TopBar.kt`, `MainAppScaffold.kt`)**:
+  - Updated day/night primary accent from indigo/violet (`#5B4DE6`) to `.mockup` sky-blue (`#1496DB` / `#56BDF2`, secondary `#47BFE6` / `#83D4ED`), tightened panel/control corner radii (`8–12.dp`), and aligned `TopBar` (`Cast` icon badge + flat primary-tinted active nav highlights) and `NavTab` icons (`Dashboard`, `Cable`, `Tv`, `Speed`, `Settings`).
+- **Overview, Session, Mirror & Settings Polish (`HomeScreen.kt`, `SessionScreen.kt`, `MirrorScreen.kt`, `SettingsScreen.kt`)**:
+  - Added directional `hero-scrim` gradient and sharper corners on `HomeScreen.kt`.
+  - Refactored `SettingsScreen.kt` into a responsive 2-column grid on wide tablet layouts (`maxWidth >= 700.dp`) with live `Build` device info rows.
+- **Diagnostics KPI Redesign & JSON Export (`DeveloperScreen.kt`)**:
+  - Added Session Health Summary banner, 4 top KPI metric cards (`Bitrate`, `Render FPS`, `RTP Packets`, `Data Ingest`), and an `Export JSON` action copying/sharing real session & telemetry JSON.
+

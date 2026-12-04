@@ -181,7 +181,7 @@ fun MainAppScaffold(
                                     selectedTextColor = LovableTheme.colors.primary,
                                     unselectedIconColor = LovableTheme.colors.muted,
                                     unselectedTextColor = LovableTheme.colors.muted,
-                                    indicatorColor = LovableTheme.colors.panel2
+                                    indicatorColor = LovableTheme.colors.primary.copy(alpha = 0.12f)
                                 )
                             )
                         }

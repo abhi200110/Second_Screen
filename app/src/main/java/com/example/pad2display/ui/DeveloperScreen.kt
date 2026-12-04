@@ -1,10 +1,17 @@
 package com.example.pad2display.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +50,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,14 +64,19 @@ import com.example.pad2display.rtsp.RtspEngineState
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.MirrorConnectionMode
 import com.example.pad2display.uibc.UibcState
+import com.example.pad2display.ui.components.LovableLabel
 import com.example.pad2display.ui.components.LovablePanel
 import com.example.pad2display.ui.components.LovableProgressBar
 import com.example.pad2display.ui.components.LovableReadout
+import com.example.pad2display.ui.components.LovableStatusDot
 import com.example.pad2display.ui.components.dimensionsLabel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
 import java.util.Locale
 
 /**
- * Diagnostics Screen matching the Lovable UI Design System with 100% Real Protocol & System Telemetry.
+ * Diagnostics Screen matching the .mockup (f1eacb1) Diagnostics Redesign with 100% Real Telemetry.
  */
 @Composable
 fun DeveloperScreen(
@@ -86,7 +105,11 @@ fun DeveloperScreen(
     onRequestKeyframe: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isStreaming = connectionState == ConnectionState.STREAMING
+    val isRecovering = connectionState == ConnectionState.CONNECTING ||
+        connectionState == ConnectionState.NEGOTIATING ||
+        connectionState == ConnectionState.RECONNECTING
     val logListState = rememberLazyListState()
 
     // Real JVM Memory Metrics
@@ -102,21 +125,56 @@ fun DeveloperScreen(
         }
     }
 
+    val exportJson = {
+        val json = buildDiagnosticsJson(
+            connectionState = connectionState,
+            connectionMode = connectionMode,
+            rtspState = rtspState,
+            rtpStats = rtpStats,
+            videoFormat = videoFormat,
+            uibcState = uibcState,
+            audioCodecInfo = audioCodecInfo,
+            audioPacketsReceived = audioPacketsReceived,
+            activeDecoderName = activeDecoderName,
+            activeVideoCodec = activeVideoCodec,
+            networkIp = networkIp,
+            networkLinkSpeed = networkLinkSpeed,
+            reconnectAttempts = reconnectAttempts,
+            streamFps = streamFps,
+            isWfdBeaconActive = isWfdBeaconActive,
+            usedMemoryMb = usedMemoryMb,
+            maxHeapMb = maxHeapMb,
+            eventLogs = eventLogs
+        )
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("SecondScreen Diagnostics JSON", json))
+        Toast.makeText(context, "Diagnostics JSON copied & ready to share", Toast.LENGTH_SHORT).show()
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_SUBJECT, "SecondScreen Diagnostics")
+            putExtra(Intent.EXTRA_TEXT, json)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(Intent.createChooser(shareIntent, "Export Diagnostics JSON").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {}
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        // Top Header
+        // Top Header + Export JSON Button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 16.dp),
+                .padding(bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Diagnostics",
                     color = LovableTheme.colors.foreground,
@@ -126,42 +184,200 @@ fun DeveloperScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Live Wi-Fi Display protocol & system telemetry.",
+                    text = "Receiver health and live session telemetry.",
                     color = LovableTheme.colors.muted,
                     fontSize = 13.sp
                 )
             }
 
-            if (onClose != null) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(LovableTheme.colors.panel2)
-                        .border(1.dp, LovableTheme.colors.line, CircleShape)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { exportJson() },
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, LovableTheme.colors.line)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close Diagnostics",
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
                         tint = LovableTheme.colors.foreground,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(15.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Export JSON",
+                        color = LovableTheme.colors.foreground,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (onClose != null) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(LovableTheme.colors.panel2)
+                            .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(8.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close Diagnostics",
+                            tint = LovableTheme.colors.foreground,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Diagnostics Container Panel
+        // Session Health Summary Strip (matching .mockup Session summary)
+        LovablePanel(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (connectionState == ConnectionState.DISCONNECTED) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(LovableTheme.colors.muted)
+                        )
+                    } else {
+                        LovableStatusDot(live = isStreaming, warn = isRecovering || !isStreaming)
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "CURRENT RECEIVER",
+                            color = LovableTheme.colors.muted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Waiting for Windows Win + K",
+                            color = LovableTheme.colors.foreground,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (isStreaming) "Streaming" else connectionState.title,
+                            color = when {
+                                isStreaming -> LovableTheme.colors.accent
+                                isRecovering -> LovableTheme.colors.warn
+                                else -> LovableTheme.colors.muted
+                            },
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "ACTIVE MODE",
+                            color = LovableTheme.colors.muted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "MS-MICE" else "Direct P2P",
+                            color = LovableTheme.colors.foreground,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "TELEMETRY",
+                            color = LovableTheme.colors.muted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (isStreaming) "LIVE" else "STANDBY",
+                            color = if (isStreaming) LovableTheme.colors.accent else LovableTheme.colors.muted,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Top 4 KPI Metric Cards (matching .mockup Network overview 4-up grid)
+        Text(
+            text = "Stream & Network Overview",
+            color = LovableTheme.colors.foreground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = if (isStreaming) "Live measurements from active Miracast pipeline." else "Real-time measurements populate while streaming.",
+            color = LovableTheme.colors.muted,
+            fontSize = 12.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val fourUp = maxWidth >= 680.dp
+            if (fourUp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    KpiMetricCard("Bitrate", if (isStreaming) "${rtpStats.bitrateMbps}" else "—", "Mbps", "Stream throughput", Icons.Default.Speed, Modifier.weight(1f))
+                    KpiMetricCard("Render FPS", if (isStreaming) "$streamFps" else "—", "FPS", "Decoded output rate", Icons.Default.NetworkCheck, Modifier.weight(1f))
+                    KpiMetricCard("RTP Packets", "${rtpStats.packetsReceived}", "pkts", "MPEG-TS received", Icons.Default.ArrowDownward, Modifier.weight(1f))
+                    KpiMetricCard("Data Ingest", mbsReceived, "MB", "Session transfer", Icons.Default.Wifi, Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiMetricCard("Bitrate", if (isStreaming) "${rtpStats.bitrateMbps}" else "—", "Mbps", "Stream throughput", Icons.Default.Speed, Modifier.weight(1f))
+                        KpiMetricCard("Render FPS", if (isStreaming) "$streamFps" else "—", "FPS", "Decoded output rate", Icons.Default.NetworkCheck, Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiMetricCard("RTP Packets", "${rtpStats.packetsReceived}", "pkts", "MPEG-TS received", Icons.Default.ArrowDownward, Modifier.weight(1f))
+                        KpiMetricCard("Data Ingest", mbsReceived, "MB", "Session transfer", Icons.Default.Wifi, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Diagnostics Container Panel (Subsystem Readouts + Logs)
         LovablePanel(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(20.dp)) {
-                // Header status
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Real-Time Telemetry Readouts",
+                        text = "Protocol & Subsystem Telemetry",
                         color = LovableTheme.colors.foreground,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -444,6 +660,63 @@ fun DeveloperScreen(
 }
 
 @Composable
+private fun KpiMetricCard(
+    label: String,
+    value: String,
+    unit: String,
+    detail: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    LovablePanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    color = LovableTheme.colors.muted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = LovableTheme.colors.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = value,
+                    color = LovableTheme.colors.foreground,
+                    fontSize = 22.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = unit,
+                    color = LovableTheme.colors.muted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = detail,
+                color = LovableTheme.colors.muted,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
 private fun TelemetryGroup(
     title: String,
     modifier: Modifier = Modifier,
@@ -451,14 +724,14 @@ private fun TelemetryGroup(
 ) {
     Surface(
         color = LovableTheme.colors.panel2,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, LovableTheme.colors.line),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = title,
-                color = LovableTheme.colors.accent,
+                color = LovableTheme.colors.primary,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
@@ -468,4 +741,68 @@ private fun TelemetryGroup(
             content()
         }
     }
+}
+
+private fun buildDiagnosticsJson(
+    connectionState: ConnectionState,
+    connectionMode: MirrorConnectionMode,
+    rtspState: RtspEngineState,
+    rtpStats: RtpReceiverStats,
+    videoFormat: VideoFormatInfo?,
+    uibcState: UibcState,
+    audioCodecInfo: String,
+    audioPacketsReceived: Long,
+    activeDecoderName: String,
+    activeVideoCodec: String,
+    networkIp: String?,
+    networkLinkSpeed: Int,
+    reconnectAttempts: Int,
+    streamFps: Int,
+    isWfdBeaconActive: Boolean,
+    usedMemoryMb: Int,
+    maxHeapMb: Int,
+    eventLogs: List<String>
+): String {
+    return JSONObject().apply {
+        put("application", "SecondScreen")
+        put("generatedAt", Instant.now().toString())
+        put("device", JSONObject().apply {
+            put("manufacturer", Build.MANUFACTURER)
+            put("model", Build.MODEL)
+            put("androidRelease", Build.VERSION.RELEASE)
+            put("sdkInt", Build.VERSION.SDK_INT)
+        })
+        put("session", JSONObject().apply {
+            put("state", connectionState.name)
+            put("mode", connectionMode.name)
+            put("wfdBeaconActive", isWfdBeaconActive)
+            put("remoteAddress", rtspState.remoteAddress)
+            put("sessionId", rtspState.sessionId)
+            put("reconnectAttempts", reconnectAttempts)
+            put("networkIp", networkIp ?: JSONObject.NULL)
+            put("linkDownstreamKbps", networkLinkSpeed)
+        })
+        put("media", JSONObject().apply {
+            put("decoder", activeDecoderName)
+            put("videoCodec", activeVideoCodec)
+            put("videoDimensions", videoFormat?.dimensionsLabel ?: JSONObject.NULL)
+            put("renderFps", streamFps)
+            put("bitrateMbps", rtpStats.bitrateMbps)
+            put("packetsReceived", rtpStats.packetsReceived)
+            put("bytesReceived", rtpStats.bytesReceived)
+            put("audioCodec", audioCodecInfo)
+            put("audioPacketsDecoded", audioPacketsReceived)
+        })
+        put("uibc", JSONObject().apply {
+            put("connected", uibcState.isConnected)
+            put("packetsSent", uibcState.packetsSent)
+            put("touchEnabled", uibcState.isTouchEnabled)
+            put("smartDoubleClick", uibcState.isSmartDoubleClickEnabled)
+        })
+        put("memory", JSONObject().apply {
+            put("usedMb", usedMemoryMb)
+            put("maxHeapMb", maxHeapMb)
+        })
+        put("recentLogs", JSONArray(eventLogs.takeLast(50)))
+    }.toString(2)
 }

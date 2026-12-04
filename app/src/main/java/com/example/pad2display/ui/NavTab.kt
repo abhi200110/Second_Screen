@@ -1,15 +1,15 @@
 package com.example.pad2display.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Cable
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.outlined.Analytics
-import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Cable
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -22,10 +22,10 @@ enum class NavTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    OVERVIEW("Overview", Icons.Filled.Home, Icons.Outlined.Home),
-    SESSION("Session", Icons.Filled.Tune, Icons.Outlined.Tune),
+    OVERVIEW("Overview", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    SESSION("Session", Icons.Filled.Cable, Icons.Outlined.Cable),
     MIRROR("Mirror", Icons.Filled.Tv, Icons.Outlined.Tv),
-    DIAGNOSTICS("Diagnostics", Icons.Filled.Analytics, Icons.Outlined.Analytics),
+    DIAGNOSTICS("Diagnostics", Icons.Filled.Speed, Icons.Outlined.Speed),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings);
 
     companion object {
