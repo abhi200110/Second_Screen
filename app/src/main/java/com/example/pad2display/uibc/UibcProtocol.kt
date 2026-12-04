@@ -414,13 +414,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 1 HIDC)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.HIDC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 1 HIDC)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Length (16 bits)
             putShort(totalLength.toShort())
@@ -487,13 +488,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 1 HIDC)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.HIDC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 1 HIDC)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Total Length
             putShort(totalLength.toShort())
@@ -566,13 +568,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 1 HIDC)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.HIDC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 1 HIDC)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Total Length
             putShort(totalLength.toShort())
@@ -635,13 +638,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 1 HIDC)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.HIDC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 1 HIDC)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Total Length
             putShort(totalLength.toShort())
@@ -737,13 +741,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 1 HIDC)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.HIDC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 1 HIDC)
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Total Length
             putShort(totalLength.toShort())

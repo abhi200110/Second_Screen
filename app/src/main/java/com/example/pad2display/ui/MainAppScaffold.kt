@@ -237,6 +237,8 @@ fun MainAppScaffold(
                             onToggleAudioMute = { service?.setAudioMuted(it) },
                             onSetAudioVolume = { service?.setAudioVolume(it) },
                             streamFps = streamFps,
+                            keepScreenAwake = keepScreenAwake,
+                            onToggleKeepScreenAwake = { keepScreenAwake = it },
                             onSelectScaleMode = { scaleMode = it },
                             onToggleTouch = { isTouchEnabled = !isTouchEnabled },
                             onOpenFullscreen = { isFullscreenPlayerOpen = true },
@@ -278,6 +280,7 @@ fun MainAppScaffold(
                             networkLinkSpeed = networkStatus?.linkDownstreamKbps ?: 0,
                             reconnectAttempts = reconnectAttempts,
                             streamFps = streamFps,
+                            isWfdBeaconActive = isWfdBeaconActive,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },
                             onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }

@@ -75,7 +75,15 @@ class RtspServer(
     private var activeRemoteIp: String = "127.0.0.1"
     private var keepAliveJob: Job? = null
     @Volatile
+    private var lastIdrRequestTimeMs: Long = 0L
+    @Volatile
     private var negotiatedUibcPort: Int? = null
+
+    companion object {
+        internal fun isSameEndpoint(recordedRemote: String?, ip: String, port: Int): Boolean {
+            return recordedRemote?.removePrefix("/") == "$ip:$port"
+        }
+    }
 
     /**
      * UIBC callbacks triggered when Source enables or disables the User Input Back Channel.
@@ -93,8 +101,14 @@ class RtspServer(
      * Commands Windows NVENC/QuickSync/AMF hardware encoder to generate a fresh I-frame
      * with parameter sets (SPS/PPS) to instantly recover video decoding without delay.
      */
+    @Synchronized
     fun requestIdrFrame() {
         val writer = activeWriter ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastIdrRequestTimeMs < 350L) {
+            return
+        }
+        lastIdrRequestTimeMs = now
         val url = resolveStreamUrl(activeRemoteIp)
         val cseq = sinkCSeq.getAndIncrement()
         val body = "wfd_idr_request\r\n"
@@ -258,9 +272,16 @@ class RtspServer(
      */
     @Synchronized
     fun connectAsClient(sourceIp: String, sourceRtspPort: Int, maxRetries: Int = 45, retryDelayMs: Long = 1000) {
-        if (_engineState.value.isConnected && _engineState.value.remoteAddress == "$sourceIp:$sourceRtspPort" && activeSocket?.isConnected == true && activeSocket?.isClosed == false) {
-            log("RTSP Client already connected to $sourceIp:$sourceRtspPort")
-            return
+        val targetAddress = "$sourceIp:$sourceRtspPort"
+        if (_engineState.value.mode == "CLIENT" && isSameEndpoint(_engineState.value.remoteAddress, sourceIp, sourceRtspPort)) {
+            if (_engineState.value.isConnected && activeSocket?.isConnected == true && activeSocket?.isClosed == false) {
+                log("RTSP Client already connected to $targetAddress")
+                return
+            }
+            if (clientJob?.isActive == true) {
+                log("RTSP Client connection already in progress to $targetAddress")
+                return
+            }
         }
 
         clientJob?.cancel()
@@ -424,8 +445,8 @@ class RtspServer(
     }
 
     private suspend fun handleSession(socket: Socket, isClient: Boolean) = withContext(Dispatchers.IO) {
-        val remoteAddr = socket.remoteSocketAddress.toString()
         val remoteIp = socket.inetAddress.hostAddress ?: "127.0.0.1"
+        val remoteAddr = "$remoteIp:${socket.port}"
 
         // Reset session-scoped state on entry so overlapping reconnects never inherit stale state
         keepAliveJob?.cancel()

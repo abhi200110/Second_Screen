@@ -58,7 +58,11 @@ class VideoDecoder(
     @Volatile
     private var isConfigured = false
     @Volatile
+    private var configuredWithCsd = false
+    @Volatile
     private var framesRendered = 0L
+    @Volatile
+    private var lastLoggedCodecErrorMs = 0L
 
     val framesRenderedCount: Long
         get() = framesRendered
@@ -119,10 +123,16 @@ class VideoDecoder(
         }
     }
 
+    fun isSurfaceAttached(surface: Surface): Boolean =
+        renderSurface === surface && codec != null && isConfigured
+
     @Synchronized
     fun setSurface(surface: Surface?) {
-        renderSurface = surface
         if (surface != null && surface.isValid) {
+            if (renderSurface === surface && codec != null && isConfigured) {
+                return
+            }
+            renderSurface = surface
             val c = codec
             if (c != null && isConfigured) {
                 try {
@@ -138,6 +148,7 @@ class VideoDecoder(
             initCodec(surface)
             onRequestKeyframe?.invoke()
         } else {
+            renderSurface = surface
             // When surface is detached (e.g. app in background or device rotating),
             // do not release codec immediately so SPS/PPS state and decoder continuity are kept alive!
             log("Surface detached (in background / rotating). Decoder keeping state alive.")
@@ -159,6 +170,7 @@ class VideoDecoder(
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
 
             // Inject cached parameter sets if available to configure codec immediately
+            var hasCsd = false
             if (currentType == VideoCodecType.HEVC) {
                 // In Android MediaCodec for HEVC, csd-0 contains concatenated Annex-B VPS, SPS, and PPS
                 val vps = cachedVps
@@ -167,6 +179,7 @@ class VideoDecoder(
                 if (sps != null && pps != null) {
                     val csd0 = buildHevcCsd0(vps, sps, pps)
                     format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
+                    hasCsd = true
                     log("Configured MediaCodec for HEVC with pre-cached VPS/SPS/PPS (${csd0.size} B in csd-0)")
                 }
             } else {
@@ -176,6 +189,7 @@ class VideoDecoder(
                 if (sps != null && pps != null) {
                     format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
                     format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                    hasCsd = true
                     log("Configured MediaCodec for AVC with pre-cached SPS (${sps.size} B) & PPS (${pps.size} B)")
                 }
             }
@@ -186,6 +200,7 @@ class VideoDecoder(
 
             codec = newCodec
             isConfigured = true
+            configuredWithCsd = hasCsd
             renderSurface = surface
             framesRendered = 0L
             _decoderName.value = newCodec.name
@@ -215,14 +230,21 @@ class VideoDecoder(
                                 } else {
                                     inBuffer.clear()
                                     inBuffer.put(unit.data, 0, unit.length)
-                                    c.queueInputBuffer(inIndex, 0, unit.length, unit.ptsUs, 0)
+                                    val flags = if (unit.isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                                    c.queueInputBuffer(inIndex, 0, unit.length, unit.ptsUs, flags)
                                 }
                             }
                         }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        // Codec flush or reset in progress
+                    } catch (e: Exception) {
+                        if (isActive && isConfigured) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastLoggedCodecErrorMs > 2000) {
+                                lastLoggedCodecErrorMs = now
+                                log("Codec input exception: ${e.javaClass.simpleName}: ${e.message}")
+                            }
+                        }
                     }
                 }
             }
@@ -245,6 +267,12 @@ class VideoDecoder(
                                 lastRenderTime = System.currentTimeMillis()
                                 if (framesRendered % 300L == 1L) {
                                     log("Video pipeline rendering active: $framesRendered frames displayed (${_decoderName.value})")
+                                }
+                            } else {
+                                val now = System.currentTimeMillis()
+                                if (now - lastLoggedCodecErrorMs > 2000) {
+                                    lastLoggedCodecErrorMs = now
+                                    log("Decoded output frame dropped because renderSurface is null/invalid")
                                 }
                             }
                         } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -275,8 +303,14 @@ class VideoDecoder(
                         }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        // Buffer loop exception during codec stop/reset
+                    } catch (e: Exception) {
+                        if (isActive && isConfigured) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastLoggedCodecErrorMs > 2000) {
+                                lastLoggedCodecErrorMs = now
+                                log("Codec output exception: ${e.javaClass.simpleName}: ${e.message}")
+                            }
+                        }
                     }
                 }
             }
@@ -324,18 +358,24 @@ class VideoDecoder(
                 when (nal.type) {
                     32 -> { // VPS
                         val vpsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                        cachedVps = vpsBytes
-                        log("Extracted and cached HEVC VPS (${vpsBytes.size} bytes)")
+                        if (cachedVps == null || !vpsBytes.contentEquals(cachedVps)) {
+                            cachedVps = vpsBytes
+                            log("Extracted and cached HEVC VPS (${vpsBytes.size} bytes)")
+                        }
                     }
                     33 -> { // SPS
                         val spsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                        cachedSps = spsBytes
-                        log("Extracted and cached HEVC SPS (${spsBytes.size} bytes)")
+                        if (cachedSps == null || !spsBytes.contentEquals(cachedSps)) {
+                            cachedSps = spsBytes
+                            log("Extracted and cached HEVC SPS (${spsBytes.size} bytes)")
+                        }
                     }
                     34 -> { // PPS
                         val ppsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                        cachedPps = ppsBytes
-                        log("Extracted and cached HEVC PPS (${ppsBytes.size} bytes)")
+                        if (cachedPps == null || !ppsBytes.contentEquals(cachedPps)) {
+                            cachedPps = ppsBytes
+                            log("Extracted and cached HEVC PPS (${ppsBytes.size} bytes)")
+                        }
                     }
                     19, 20, 21 -> { // IDR_W_RADL, IDR_N_LP, CRA_NUT
                         hasKeyframe = true
@@ -347,13 +387,17 @@ class VideoDecoder(
                 when (nal.type) {
                     7 -> { // SPS
                         val spsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                        cachedSps = spsBytes
-                        log("Extracted and cached AVC SPS (${spsBytes.size} bytes)")
+                        if (cachedSps == null || !spsBytes.contentEquals(cachedSps)) {
+                            cachedSps = spsBytes
+                            log("Extracted and cached AVC SPS (${spsBytes.size} bytes)")
+                        }
                     }
                     8 -> { // PPS
                         val ppsBytes = normalizeNalWithStartCode(data.copyOfRange(nal.offset, nal.offset + nal.length))
-                        cachedPps = ppsBytes
-                        log("Extracted and cached AVC PPS (${ppsBytes.size} bytes)")
+                        if (cachedPps == null || !ppsBytes.contentEquals(cachedPps)) {
+                            cachedPps = ppsBytes
+                            log("Extracted and cached AVC PPS (${ppsBytes.size} bytes)")
+                        }
                     }
                     5 -> { // IDR Keyframe
                         hasKeyframe = true
@@ -364,6 +408,9 @@ class VideoDecoder(
 
         if (hasKeyframe) {
             pendingKeyframe = data.copyOf(length)
+            if (reconfigureWithCsdIfNeeded()) {
+                return
+            }
         }
 
         // Bound queue to prevent memory growth or latency spikes during network bursts
@@ -389,8 +436,23 @@ class VideoDecoder(
         } catch (_: Exception) {}
         codec = null
         isConfigured = false
+        configuredWithCsd = false
         _activeFormat.value = null
         log("Hardware Video Decoder released")
+    }
+
+    @Synchronized
+    private fun reconfigureWithCsdIfNeeded(): Boolean {
+        if (configuredWithCsd) return false
+        val surface = renderSurface ?: return false
+        if (!surface.isValid) return false
+        val sps = cachedSps ?: return false
+        val pps = cachedPps ?: return false
+        if (_activeCodecType.value == VideoCodecType.HEVC && cachedVps == null) return false
+
+        log("Bootstrapping decoder with initial stream CSD (SPS ${sps.size}B, PPS ${pps.size}B)...")
+        initCodec(surface)
+        return true
     }
 
     @Synchronized

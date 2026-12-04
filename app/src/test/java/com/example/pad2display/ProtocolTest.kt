@@ -551,5 +551,59 @@ class ProtocolTest {
             decoder.release()
         }
     }
+
+    @Test
+    fun testRtspClientEndpointNormalizationAndDuplicateConnectGuard() {
+        assertTrue(
+            "Leading slash in socket address must match clean host:port",
+            RtspServer.isSameEndpoint("/192.168.137.1:7236", "192.168.137.1", 7236)
+        )
+        assertTrue(
+            "Clean host:port must match",
+            RtspServer.isSameEndpoint("192.168.137.1:7236", "192.168.137.1", 7236)
+        )
+        assertFalse(
+            "Different IP must not match",
+            RtspServer.isSameEndpoint("/192.168.137.2:7236", "192.168.137.1", 7236)
+        )
+
+        val mockSource = ServerSocket(0)
+        val client = RtspServer(defaultPort = 0)
+        try {
+            val acceptedSockets = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+            val acceptThread = Thread {
+                try {
+                    while (!mockSource.isClosed) {
+                        val s = mockSource.accept()
+                        acceptedSockets.add(s)
+                    }
+                } catch (_: Exception) {}
+            }
+            acceptThread.start()
+
+            client.connectAsClient("127.0.0.1", mockSource.localPort, maxRetries = 5, retryDelayMs = 100)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!client.serverState.value.isConnected && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("RTSP client must connect to loopback source", client.serverState.value.isConnected)
+            assertEquals(1, acceptedSockets.size)
+            assertFalse(
+                "Stored remoteAddress must not start with leading '/'",
+                client.serverState.value.remoteAddress.startsWith("/")
+            )
+
+            // Duplicate connectAsClient for same endpoint must be ignored without reopening socket
+            client.connectAsClient("127.0.0.1", mockSource.localPort, maxRetries = 5, retryDelayMs = 100)
+            Thread.sleep(250)
+            assertEquals("Duplicate connectAsClient must not drop or reopen active socket", 1, acceptedSockets.size)
+            assertTrue("RTSP client must remain connected after duplicate call", client.serverState.value.isConnected)
+
+            acceptedSockets.forEach { try { it.close() } catch (_: Exception) {} }
+        } finally {
+            client.release()
+            try { mockSource.close() } catch (_: Exception) {}
+        }
+    }
 }
 

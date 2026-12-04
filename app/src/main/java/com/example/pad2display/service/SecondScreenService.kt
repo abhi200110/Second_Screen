@@ -516,11 +516,11 @@ class SecondScreenService : Service() {
      * MediaCodec.setOutputSurface dynamically binds without dropping the session!
      */
     fun attachSurface(surface: Surface) {
+        if (lastRenderSurface === surface && surface.isValid && videoDecoder.isSurfaceAttached(surface)) {
+            return
+        }
         lastRenderSurface = surface
         videoDecoder.setSurface(surface)
-        if (_connectionState.value == ConnectionState.STREAMING) {
-            rtspServer.requestIdrFrame()
-        }
         addLog("Surface attached to VideoDecoder (${surface.isValid})")
     }
 
@@ -655,12 +655,28 @@ class SecondScreenService : Service() {
             addLog("Ignored P2P group connection while Discoverable is OFF")
             return
         }
+        val currentState = _connectionState.value
+        val rtspState = rtspServer.serverState.value
         if (!isGroupOwner) {
+            val samePeerActive = (currentState == ConnectionState.STREAMING ||
+                currentState == ConnectionState.NEGOTIATING ||
+                currentState == ConnectionState.CONNECTING) &&
+                rtspState.mode == "CLIENT" &&
+                rtspState.remoteAddress?.removePrefix("/")?.startsWith("$goAddress:") == true &&
+                (rtspState.isConnected || rtspState.isRunning)
+            if (samePeerActive) {
+                addLog("[Wi-Fi Direct] Ignored duplicate P2P group notification for active peer $goAddress")
+                return
+            }
             addLog(">>> [Wi-Fi Direct] Group established! Windows is GO at $goAddress. Connecting RTSP Client...")
             _connectionState.value = ConnectionState.CONNECTING
             updateNotification()
             rtspServer.connectAsClient(goAddress, DEFAULT_RTSP_PORT)
         } else {
+            if (currentState == ConnectionState.STREAMING || currentState == ConnectionState.NEGOTIATING) {
+                addLog("[Wi-Fi Direct] Ignored duplicate P2P GO notification during active session")
+                return
+            }
             addLog(">>> [Wi-Fi Direct] Group established! Tablet is GO. RTSP Server listening on $DEFAULT_RTSP_PORT...")
             _connectionState.value = ConnectionState.DISCOVERING
             rtspServer.start(DEFAULT_RTSP_PORT)

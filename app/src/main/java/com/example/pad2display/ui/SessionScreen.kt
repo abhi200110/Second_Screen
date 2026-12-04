@@ -28,10 +28,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +71,8 @@ fun SessionScreen(
     onToggleAudioMute: (Boolean) -> Unit = {},
     onSetAudioVolume: (Float) -> Unit = {},
     streamFps: Int = 60,
+    keepScreenAwake: Boolean = true,
+    onToggleKeepScreenAwake: (Boolean) -> Unit = {},
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
     onToggleTouch: () -> Unit = {},
     onOpenFullscreen: () -> Unit,
@@ -84,10 +82,6 @@ fun SessionScreen(
 ) {
     val isStreaming = connectionState == ConnectionState.STREAMING
     val sourceHost = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Windows PC"
-
-    var selectedAudioMode by remember { mutableStateOf("Passthrough") }
-    var selectedInputMode by remember { mutableStateOf(if (isTouchEnabled) "Touch" else "Keyboard") }
-    var keepBackgroundStreaming by remember { mutableStateOf(true) }
 
     Column(
         modifier = modifier
@@ -200,7 +194,7 @@ fun SessionScreen(
                                 LovableLabel(text = "Resolution")
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = videoFormat?.dimensionsLabel ?: "2736 × 1824",
+                                    text = videoFormat?.dimensionsLabel ?: resolutionPreference.title,
                                     color = LovableTheme.colors.foreground,
                                     fontSize = 20.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -270,14 +264,10 @@ fun SessionScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf("Speaker", "Mute", "Passthrough"),
-                        selectedOption = if (isAudioMuted) "Mute" else selectedAudioMode,
+                        options = listOf("Speaker", "Mute"),
+                        selectedOption = if (isAudioMuted) "Mute" else "Speaker",
                         onOptionSelected = { mode ->
-                            selectedAudioMode = mode
-                            when (mode) {
-                                "Mute" -> onToggleAudioMute(true)
-                                else -> onToggleAudioMute(false)
-                            }
+                            onToggleAudioMute(mode == "Mute")
                         }
                     )
 
@@ -290,30 +280,29 @@ fun SessionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         LovableLabel(text = "Input Mode")
-                        LovableBadge(text = "Beta / Active")
+                        LovableBadge(text = if (isTouchEnabled) "HIDC Active" else "View Only")
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf("Touch", "Stylus", "Keyboard"),
-                        selectedOption = selectedInputMode,
-                        onOptionSelected = {
-                            selectedInputMode = it
-                            if (it == "Touch" && !isTouchEnabled) onToggleTouch()
-                            if (it != "Touch" && isTouchEnabled) onToggleTouch()
+                        options = listOf("Touch / Stylus", "View Only"),
+                        selectedOption = if (isTouchEnabled) "Touch / Stylus" else "View Only",
+                        onOptionSelected = { mode ->
+                            val wantTouch = mode == "Touch / Stylus"
+                            if (wantTouch != isTouchEnabled) onToggleTouch()
                         }
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // Real Action Toggles (Background Streaming & Multi-Touch UIBC)
+                    // Real Action Toggles (Keep Screen Awake & Multi-Touch UIBC)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         LovableToggle(
-                            label = "Keep streaming in background",
-                            checked = keepBackgroundStreaming,
-                            onCheckedChange = { keepBackgroundStreaming = it },
+                            label = "Keep screen awake",
+                            checked = keepScreenAwake,
+                            onCheckedChange = onToggleKeepScreenAwake,
                             modifier = Modifier.weight(1f)
                         )
 

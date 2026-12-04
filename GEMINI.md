@@ -823,3 +823,20 @@ sequenceDiagram
   - Added `BackHandler` to `FullscreenPlayerScreen`, wired `SettingsScreen` controls + `FLAG_KEEP_SCREEN_ON` + developer tab visibility in `MainAppScaffold`, enabled release R8 shrinking/obfuscation (`proguard-rules.pro`) without debug keystore signing, set `allowBackup="false"`, and removed dead legacy UI/diagnostic files and unused image assets.
   - Added regression unit tests in `ProtocolTest.kt` for non-200 RTSP, `microsoft_video_codecs`, truncated body EOF, `RtpReceiver` sender IP filtering, and `VideoDecoder.resetSession()`.
 
+### P2P Connection Stability & Blank Screen Fixes (`feature/discoverable-button`)
+- **P2P Duplicate Group Notification & RTSP Socket Drop Fix (`P2pDiagnostics.kt`, `SecondScreenService.kt`, `RtspServer.kt`)**:
+  - Tracked `lastConnectedGroupKey` (`isGroupOwner to goAddress`) in `P2pDiagnosticsController.requestConnectionInfo()` so redundant `WIFI_P2P_CONNECTION_CHANGED_ACTION` broadcasts and 40s periodic `refreshDiagnostics()` polls no longer re-fire `onP2pConnected` for an already-established group.
+  - Added an active-peer session guard in `SecondScreenService.onP2pConnected()` so duplicate P2P notifications never clobber `ConnectionState.STREAMING` back to `CONNECTING` (which tore down `FullscreenPlayerScreen`'s `SurfaceView`) or restart `rtspServer.connectAsClient()`.
+  - Fixed `RtspServer.handleSession()` `remoteAddress` formatting (`"$remoteIp:${socket.port}"`, eliminating Java `SocketAddress.toString()`'s leading `/`) and added `RtspServer.isSameEndpoint()` plus an in-progress `clientJob?.isActive` guard in `connectAsClient()`.
+- **Blank Screen / Surface & Codec Bootstrap Hardening (`VideoDecoder.kt`, `SecondScreenService.kt`, `RtspServer.kt`)**:
+  - Made `VideoDecoder.setSurface()` and `SecondScreenService.attachSurface()` idempotent when re-called with the already-active valid `Surface` (`isSurfaceAttached`), eliminating duplicate `setOutputSurface()` calls and IDR flood bursts on `surfaceChanged`.
+  - Added 350ms debouncing to `RtspServer.requestIdrFrame()`.
+  - Added initial stream CSD (`sps`/`pps`/`vps`) bootstrap reconfiguration (`reconfigureWithCsdIfNeeded`) when `MediaCodec` was pre-started on `Surface` before incoming stream headers arrived, `BUFFER_FLAG_KEY_FRAME` flagging on IDR access units, and rate-limited error logging in `VideoDecoder`'s input/output worker loops.
+- **Regression Unit Tests (`ProtocolTest.kt`)**:
+  - Added `testRtspClientEndpointNormalizationAndDuplicateConnectGuard` verifying normalized `remoteAddress` matching and confirming duplicate `connectAsClient()` calls do not disconnect an active client socket.
+- **UIBC HIDC Common Header Alignment Fix (`UibcProtocol.kt`, `UibcManager.kt`, `UibcTest.kt`, `StylusTest.kt`)**:
+  - Fixed all 5 HIDC packet builders (`buildHidcReportDescriptorPacket`, `buildHidcTouchReportPacket`, `buildHidcMouseReportPacket`, `buildHidcKeyboardReportPacket`, `buildHidcPenReportPacket`) to place `UibcInputCategory.HIDC` (`0x01`) in Octet 1 bits 3..0 (`Octet 0 = 0x00` when `T=0`) per WFD Spec Section 4.11.1 instead of Octet 0, plus fixed `_lastEventInfo.value` string interpolation in `UibcManager`.
+- **Telemetry & Session Control Cleanups (`VideoDecoder.kt`, `DeveloperScreen.kt`, `SessionScreen.kt`, `MainAppScaffold.kt`)**:
+  - Deduplicated `VideoDecoder` SPS/PPS/VPS extraction logs so parameter sets only log when new or changed rather than on every keyframe.
+  - Wired real `isWfdBeaconActive` and `Build.MANUFACTURER`/`Build.MODEL` into `DeveloperScreen.kt`, and replaced dead local toggles in `SessionScreen.kt` with live `keepScreenAwake`, `isAudioMuted`, `isTouchEnabled`, and `resolutionPreference.title` state.
+

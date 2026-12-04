@@ -363,7 +363,7 @@ class UibcManager(
                 val state = if (isDown) "DOWN" else "UP"
                 _lastEventInfo.value = "$state $toolType (${primary.x}, ${primary.y})"
                 if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "UIBC touch event sent: $_lastEventInfo.value")
+                    Log.d(TAG, "UIBC touch event sent: ${_lastEventInfo.value}")
                 }
                 updateState()
             }

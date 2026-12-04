@@ -65,11 +65,11 @@ class StylusTest {
         assertNotNull(packet)
         assertTrue(packet.size >= 19)
 
-        // UIBC Header:
-        // Octet 0: Version 0, T=0, Category HIDC -> 0x01
-        assertEquals(0x01.toByte(), packet[0])
-        // Octet 1: Reserved -> 0x00
-        assertEquals(0x00.toByte(), packet[1])
+        // UIBC Header per WFD Spec 4.11.1:
+        // Octet 0: Version 0, T=0, Reserved (4 bits) -> 0x00
+        assertEquals(0x00.toByte(), packet[0])
+        // Octet 1: Reserved (4 bits) | Input Category HIDC (0x01) -> 0x01
+        assertEquals(0x01.toByte(), packet[1])
 
         // HIDC Header starts at index 4 (no timestamp):
         // Path = USB (1)
