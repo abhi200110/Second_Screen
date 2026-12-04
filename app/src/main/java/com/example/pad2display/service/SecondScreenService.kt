@@ -180,6 +180,8 @@ class SecondScreenService : Service() {
     }
 
     private var lastRenderSurface: Surface? = null
+    @Volatile
+    private var audioStartedForSession = false
     private var lastPacketsReceived = 0L
     private var lastFramesRendered = 0L
     private var stallCheckSeconds = 0
@@ -330,6 +332,10 @@ class SecondScreenService : Service() {
                 videoDecoder.decodeAccessUnit(data, length, ptsUs)
             },
             onAudioAccessUnit = { data, length, ptsUs, isAac ->
+                if (!audioStartedForSession) {
+                    audioStartedForSession = true
+                    audioPlayer.start()
+                }
                 audioPlayer.feedAudioData(data, length, ptsUs, isAac)
             }
         ).apply {
@@ -374,6 +380,7 @@ class SecondScreenService : Service() {
                 activePeerIp = remoteIp
                 _reconnectAttempts.value = 0
                 tsDemuxer.reset()
+                audioStartedForSession = !isUsb
                 if (isUsb) {
                     rtpReceiver.stop()
                     if (tcpMediaReceiver.expectedSenderIp != remoteIp) {
@@ -381,12 +388,13 @@ class SecondScreenService : Service() {
                         tcpMediaReceiver.expectedSenderIp = remoteIp
                     }
                     tcpMediaReceiver.start()
+                    audioPlayer.stop()
                 } else {
                     tcpMediaReceiver.stop()
                     rtpReceiver.expectedSenderIp = remoteIp
                     rtpReceiver.start()
+                    audioPlayer.start()
                 }
-                audioPlayer.start()
                 _connectionState.value = ConnectionState.STREAMING
                 updateNotification()
 
@@ -398,13 +406,7 @@ class SecondScreenService : Service() {
             },
             onStreamStopped = {
                 addLog("Media stream stopped. Resetting media receiver and decoder...")
-                activePeerIp = null
-                uibcManager.onDisabled()
-                rtpReceiver.expectedSenderIp = null
-                rtpReceiver.stop()
-                tcpMediaReceiver.stop()
-                audioPlayer.stop()
-                videoDecoder.resetSession()
+                resetActiveMediaPipeline(stopRtspServer = false)
 
                 // Milestone 14: Network drop & auto-recovery with exponential backoff
                 if (_connectionState.value == ConnectionState.STREAMING || _connectionState.value == ConnectionState.INTERRUPTED) {
@@ -446,6 +448,19 @@ class SecondScreenService : Service() {
                     tcpMediaReceiver.resetClient()
                     tcpMediaReceiver.expectedSenderIp = remoteIp
                     addLog("Pre-authorized USB peer $remoteIp for TCP/$DEFAULT_USB_TCP_PORT media stream")
+                }
+            }
+            onCleanTeardown = {
+                addLog("Media stream ended cleanly (RTSP TEARDOWN). Returning to standby...")
+                reconnectJob?.cancel()
+                reconnectJob = null
+                _reconnectAttempts.value = 0
+                resetActiveMediaPipeline(stopRtspServer = false)
+                _connectionState.value = if (_isDiscoverable.value) ConnectionState.DISCOVERING else ConnectionState.DISCONNECTED
+                if (_isDiscoverable.value) {
+                    restartActiveMode()
+                } else {
+                    updateNotification()
                 }
             }
         }
@@ -620,17 +635,11 @@ class SecondScreenService : Service() {
             addLog("Discoverability OFF — hiding receiver and disconnecting any active session...")
             reconnectJob?.cancel()
             reconnectJob = null
-            activePeerIp = null
             // Set DISCONNECTED BEFORE stopping rtspServer so onStreamStopped() will not auto-reconnect
             _connectionState.value = ConnectionState.DISCONNECTED
             try { miceDiscovery.stopAdvertising() } catch (_: Exception) {}
             try { miceServer.stop() } catch (_: Exception) {}
-            try { uibcManager.disconnect() } catch (_: Exception) {}
-            try { audioPlayer.stop() } catch (_: Exception) {}
-            rtspServer.stop()
-            rtpReceiver.stop()
-            tcpMediaReceiver.stop()
-            videoDecoder.resetSession()
+            resetActiveMediaPipeline(stopRtspServer = true)
             updateNotification()
         } else {
             addLog("Discoverability ON — starting receiver listeners...")
@@ -724,6 +733,20 @@ class SecondScreenService : Service() {
         updateNotification()
     }
 
+    private fun resetActiveMediaPipeline(stopRtspServer: Boolean) {
+        activePeerIp = null
+        audioStartedForSession = false
+        try { uibcManager.disconnect() } catch (_: Exception) {}
+        try { audioPlayer.stop() } catch (_: Exception) {}
+        if (stopRtspServer) {
+            rtspServer.stop()
+        }
+        rtpReceiver.expectedSenderIp = null
+        rtpReceiver.stop()
+        tcpMediaReceiver.stop()
+        videoDecoder.resetSession()
+    }
+
     /**
      * Disconnect active streaming session and return to discovery standby
      */
@@ -736,19 +759,9 @@ class SecondScreenService : Service() {
         addLog("Disconnecting streaming session...")
         reconnectJob?.cancel()
         reconnectJob = null
-        activePeerIp = null
         // Transition out of STREAMING/INTERRUPTED BEFORE stopping rtspServer so onStreamStopped() does not trigger auto-reconnect
         _connectionState.value = if (_isDiscoverable.value) ConnectionState.DISCOVERING else ConnectionState.DISCONNECTED
-        try {
-            uibcManager.disconnect()
-        } catch (_: Exception) {}
-        try {
-            audioPlayer.stop()
-        } catch (_: Exception) {}
-        rtspServer.stop()
-        rtpReceiver.stop()
-        tcpMediaReceiver.stop()
-        videoDecoder.resetSession()
+        resetActiveMediaPipeline(stopRtspServer = true)
         if (_isDiscoverable.value) {
             restartActiveMode()
         } else {

@@ -488,9 +488,6 @@ class UibcManager(
     }
 
     private fun log(message: String) {
-        if (BuildConfig.DEBUG) {
-            Log.w(TAG, message)
-        }
         onLog("[UIBC] $message")
     }
 }

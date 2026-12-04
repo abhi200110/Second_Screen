@@ -129,7 +129,9 @@ class VideoDecoder(
     @Synchronized
     fun setSurface(surface: Surface?) {
         if (surface != null && surface.isValid) {
-            if (renderSurface === surface && codec != null && isConfigured) {
+            val hasCsd = cachedSps != null && cachedPps != null &&
+                (_activeCodecType.value != VideoCodecType.HEVC || cachedVps != null)
+            if (renderSurface === surface && ((codec != null && isConfigured) || !hasCsd)) {
                 return
             }
             renderSurface = surface
@@ -159,6 +161,17 @@ class VideoDecoder(
     private fun initCodec(surface: Surface) {
         releaseCodec()
         val currentType = _activeCodecType.value
+        val vps = cachedVps
+        val sps = cachedSps
+        val pps = cachedPps
+        val hasCompleteCsd = sps != null && pps != null &&
+            (currentType != VideoCodecType.HEVC || vps != null)
+        if (!hasCompleteCsd) {
+            // Defer MediaCodec creation until the first SPS/PPS keyframe arrives so the codec is configured once cleanly.
+            renderSurface = surface
+            log("Surface ready; waiting for initial ${currentType.displayName} SPS/PPS before starting decoder")
+            return
+        }
         try {
             val format = MediaFormat.createVideoFormat(currentType.mimeType, 1920, 1080)
             // Low latency decoding flags for Snapdragon / Android 11+
@@ -169,30 +182,16 @@ class VideoDecoder(
             val maxInputSize = if (currentType == VideoCodecType.HEVC) 3 * 1024 * 1024 else 2 * 1024 * 1024
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
 
-            // Inject cached parameter sets if available to configure codec immediately
-            var hasCsd = false
             if (currentType == VideoCodecType.HEVC) {
-                // In Android MediaCodec for HEVC, csd-0 contains concatenated Annex-B VPS, SPS, and PPS
-                val vps = cachedVps
-                val sps = cachedSps
-                val pps = cachedPps
-                if (sps != null && pps != null) {
-                    val csd0 = buildHevcCsd0(vps, sps, pps)
-                    format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
-                    hasCsd = true
-                    log("Configured MediaCodec for HEVC with pre-cached VPS/SPS/PPS (${csd0.size} B in csd-0)")
-                }
+                val csd0 = buildHevcCsd0(vps, sps!!, pps!!)
+                format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
+                log("Configured MediaCodec for HEVC with cached VPS/SPS/PPS (${csd0.size} B in csd-0)")
             } else {
-                // In Android MediaCodec for AVC, csd-0 is SPS, csd-1 is PPS
-                val sps = cachedSps
-                val pps = cachedPps
-                if (sps != null && pps != null) {
-                    format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                    format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
-                    hasCsd = true
-                    log("Configured MediaCodec for AVC with pre-cached SPS (${sps.size} B) & PPS (${pps.size} B)")
-                }
+                format.setByteBuffer("csd-0", ByteBuffer.wrap(sps!!))
+                format.setByteBuffer("csd-1", ByteBuffer.wrap(pps!!))
+                log("Configured MediaCodec for AVC with cached SPS (${sps.size} B) & PPS (${pps.size} B)")
             }
+            val hasCsd = true
 
             val newCodec = MediaCodec.createDecoderByType(currentType.mimeType)
             newCodec.configure(format, surface, null, 0)
@@ -424,21 +423,24 @@ class VideoDecoder(
 
     @Synchronized
     fun releaseCodec() {
+        val prevCodec = codec
+        isConfigured = false
+        configuredWithCsd = false
+        codec = null
         inputJob?.cancel()
         inputJob = null
         outputJob?.cancel()
         outputJob = null
         inputQueue.clear()
 
-        try {
-            codec?.stop()
-            codec?.release()
-        } catch (_: Exception) {}
-        codec = null
-        isConfigured = false
-        configuredWithCsd = false
+        if (prevCodec != null) {
+            try {
+                prevCodec.stop()
+                prevCodec.release()
+            } catch (_: Exception) {}
+            log("Hardware Video Decoder released")
+        }
         _activeFormat.value = null
-        log("Hardware Video Decoder released")
     }
 
     @Synchronized
@@ -556,9 +558,6 @@ class VideoDecoder(
     }
 
     private fun log(msg: String) {
-        if (BuildConfig.DEBUG) {
-            Log.w(TAG, msg)
-        }
         onLog("[Decoder] $msg")
     }
 }
