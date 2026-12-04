@@ -764,5 +764,96 @@ class ProtocolTest {
             server.release()
         }
     }
+
+    @Test
+    fun testRtspCleanTeardownAndUsbSetupTransportAndLargeTcpFrame() {
+        var cleanTeardownCount = 0
+        var unexpectedStopCount = 0
+        var negotiatedTransportLine = ""
+        val server = RtspServer(
+            defaultPort = 0,
+            onStreamStopped = { unexpectedStopCount++ }
+        ).apply {
+            isWiredUsbMode = true
+            onCleanTeardown = { cleanTeardownCount++ }
+        }
+
+        val ss = ServerSocket(0)
+        try {
+            server.start(ss.localPort.also { ss.close() })
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertTrue(server.serverState.value.isRunning)
+
+            java.net.Socket("127.0.0.1", server.serverState.value.boundPort).use { client ->
+                client.soTimeout = 3000
+                val out = client.getOutputStream()
+                val reader = client.getInputStream().bufferedReader()
+
+                // Send M5 Trigger SETUP so Sink dispatches M6 SETUP with USB TCP transport
+                val body = "wfd_trigger_method: SETUP\r\n"
+                val m5 = "SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${body.length}\r\n\r\n$body"
+                out.write(m5.toByteArray())
+                out.flush()
+
+                val deadlineRead = System.currentTimeMillis() + 3000
+                while (System.currentTimeMillis() < deadlineRead) {
+                    val line = reader.readLine() ?: break
+                    if (line.startsWith("Transport:", ignoreCase = true)) {
+                        negotiatedTransportLine = line
+                        break
+                    }
+                }
+                assertTrue(
+                    "Wired USB M6 SETUP must request RTP/AVP/TCP client_port=19001, got: $negotiatedTransportLine",
+                    negotiatedTransportLine.contains("RTP/AVP/TCP;unicast;client_port=19001")
+                )
+
+                // Send clean TEARDOWN
+                out.write("TEARDOWN rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 2\r\nSession: 12345\r\n\r\n".toByteArray())
+                out.flush()
+
+                val tdDeadline = System.currentTimeMillis() + 2000
+                while (cleanTeardownCount == 0 && System.currentTimeMillis() < tdDeadline) {
+                    Thread.sleep(25)
+                }
+                assertEquals("Clean TEARDOWN must fire onCleanTeardown once", 1, cleanTeardownCount)
+                assertEquals("Clean TEARDOWN must not trigger unexpected onStreamStopped recovery", 0, unexpectedStopCount)
+            }
+        } finally {
+            server.release()
+        }
+
+        // Verify >256 KB USB TCP frame (e.g. 300 KB dense keyframe) succeeds up to 1 MB cap
+        val tcpPort = ServerSocket(0).use { it.localPort }
+        val rx = com.example.pad2display.media.TcpMediaReceiver(port = tcpPort, bindHost = "127.0.0.1")
+        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        rx.onDataPacket = { _, _, len -> delivered.add(len) }
+        try {
+            rx.start()
+            val deadline = System.currentTimeMillis() + 2000
+            while (!rx.stats.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            java.net.Socket("127.0.0.1", tcpPort).use { s ->
+                val largeChunk = ByteArray(188 * 1600) { i -> if (i % 188 == 0) 0x47 else 0 } // 300,800 B (>256 KB)
+                val len = largeChunk.size
+                val out = s.getOutputStream()
+                out.write(byteArrayOf(
+                    ((len ushr 24) and 0xFF).toByte(),
+                    ((len ushr 16) and 0xFF).toByte(),
+                    ((len ushr 8) and 0xFF).toByte(),
+                    (len and 0xFF).toByte()
+                ))
+                out.write(largeChunk)
+                out.flush()
+                val rxDeadline = System.currentTimeMillis() + 2000
+                while (delivered.isEmpty() && System.currentTimeMillis() < rxDeadline) Thread.sleep(20)
+                assertEquals(listOf(len), delivered)
+            }
+        } finally {
+            rx.release()
+        }
+    }
 }
 

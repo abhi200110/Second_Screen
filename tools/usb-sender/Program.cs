@@ -208,9 +208,13 @@ internal static class Program
         const string m3Body = "wfd_video_formats\r\nwfd_audio_codecs\r\nwfd_client_rtp_ports\r\nwfd_uibc_capability\r\n";
         await SendRtspAsync(rtspStream,
             $"GET_PARAMETER rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq++}\r\nContent-Type: text/parameters\r\nContent-Length: {m3Body.Length}\r\n\r\n{m3Body}", ct);
-        await ReadUntilAsync(rtspStream, rxBuf, "wfd_client_rtp_ports", ct);
+        var m3Resp = await ReadUntilAsync(rtspStream, rxBuf, "wfd_client_rtp_ports", ct);
         rxBuf.Clear();
         Console.WriteLine("M3 capabilities exchanged with Android Sink.");
+        if (!m3Resp.Contains("RTP/AVP/TCP", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("[WARN] Tablet advertised UDP transport instead of TCP :19001 — switch SecondScreen to 'Wired USB' mode!");
+        }
 
         // M4 SET_PARAMETER (enable UIBC over USB channel)
         var m4Body =
@@ -302,47 +306,60 @@ internal static class Program
         var lastReportSec = 0L;
         var checkedFirewall = false;
 
-        while (!ct.IsCancellationRequested)
+        try
         {
-            var frameStart = sw.Elapsed.TotalMilliseconds;
-            var nal = encoder.CaptureAndEncode(captureBounds);
-            if (nal != null && nal.Length > 0)
+            while (!ct.IsCancellationRequested)
             {
-                var includePsi = (frameCounter % Math.Max(15, fps / 2)) == 0;
-                var pts90k = (long)(sw.Elapsed.TotalSeconds * 90000.0);
-                var ts = muxer.MuxVideoFrame(nal, pts90k, includePsi);
-                var framed = MpegTsMuxer.FrameForUsbTcp(ts);
-                await mediaStream.WriteAsync(framed, ct);
-                bytesSent += framed.Length;
-                frameCounter++;
-            }
-
-            var elapsedSec = (long)sw.Elapsed.TotalSeconds;
-            if (!checkedFirewall && isTetherMode && elapsedSec >= 3)
-            {
-                checkedFirewall = true;
-                if (!uibcServer.HasConnectedClient)
+                var frameStart = sw.Elapsed.TotalMilliseconds;
+                var nal = encoder.CaptureAndEncode(captureBounds);
+                if (nal != null && nal.Length > 0)
                 {
-                    Console.WriteLine($"[WARN] Touch UIBC did not connect back to {localPcIp}:{UibcPort}. If Windows set the USB RNDIS adapter to Public, allow inbound TCP/{UibcPort} or switch it to Private.");
+                    var includePsi = (frameCounter % Math.Max(15, fps / 2)) == 0;
+                    var pts90k = (long)(sw.Elapsed.TotalSeconds * 90000.0);
+                    var ts = muxer.MuxVideoFrame(nal, pts90k, includePsi);
+                    var framed = MpegTsMuxer.FrameForUsbTcp(ts);
+                    await mediaStream.WriteAsync(framed, ct);
+                    bytesSent += framed.Length;
+                    frameCounter++;
+                }
+
+                var elapsedSec = (long)sw.Elapsed.TotalSeconds;
+                if (!checkedFirewall && isTetherMode && elapsedSec >= 3)
+                {
+                    checkedFirewall = true;
+                    if (!uibcServer.HasConnectedClient)
+                    {
+                        Console.WriteLine($"[WARN] Touch UIBC did not connect back to {localPcIp}:{UibcPort}. If Windows set the USB RNDIS adapter to Public, allow inbound TCP/{UibcPort} or switch it to Private.");
+                    }
+                }
+                if (elapsedSec > lastReportSec)
+                {
+                    lastReportSec = elapsedSec;
+                    var mbSent = bytesSent / (1024.0 * 1024.0);
+                    Console.WriteLine($"[USB] {frameCounter} frames | {mbSent:F2} MB sent | UIBC events: {uibcServer.EventsInjected}");
+                }
+
+                var spent = sw.Elapsed.TotalMilliseconds - frameStart;
+                var waitMs = (int)Math.Floor(frameIntervalMs - spent);
+                if (waitMs > 1)
+                {
+                    await Task.Delay(waitMs, ct);
                 }
             }
-            if (elapsedSec > lastReportSec)
-            {
-                lastReportSec = elapsedSec;
-                var mbSent = bytesSent / (1024.0 * 1024.0);
-                Console.WriteLine($"[USB] {frameCounter} frames | {mbSent:F2} MB sent | UIBC events: {uibcServer.EventsInjected}");
-            }
-
-            var spent = sw.Elapsed.TotalMilliseconds - frameStart;
-            var waitMs = (int)Math.Floor(frameIntervalMs - spent);
-            if (waitMs > 1)
-            {
-                await Task.Delay(waitMs, ct);
-            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on Ctrl+C or --seconds timer expiry; proceed to clean RTSP TEARDOWN
         }
 
-        try { await SendRtspAsync(rtspStream, $"TEARDOWN rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq}\r\nSession: 88776655\r\n\r\n", CancellationToken.None); } catch { }
-        await rtspPump;
+        try
+        {
+            await SendRtspAsync(rtspStream, $"TEARDOWN rtsp://{localPcIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq++}\r\nSession: 88776655\r\n\r\n", CancellationToken.None);
+            await Task.Delay(120, CancellationToken.None);
+        }
+        catch { }
+        try { await rtspPump; } catch { }
+        Console.WriteLine("Wired USB session stopped cleanly.");
     }
 
     private static async Task SendRtspAsync(NetworkStream stream, string msg, CancellationToken ct)

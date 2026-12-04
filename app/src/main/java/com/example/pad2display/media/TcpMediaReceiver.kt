@@ -57,7 +57,7 @@ class TcpMediaReceiver(
     val stats: StateFlow<RtpReceiverStats> = _stats.asStateFlow()
 
     companion object {
-        const val MAX_FRAME_BYTES = 256 * 1024 // 256 KB bound per chunk
+        const val MAX_FRAME_BYTES = 1024 * 1024 // 1 MB bound per chunk for 1080p/3K IDR keyframes
         const val MIN_FRAME_BYTES = 188
 
         internal fun normalizeHostAddress(rawHost: String?): String {
@@ -272,10 +272,6 @@ class TcpMediaReceiver(
     }
 
     private fun log(msg: String) {
-        if (BuildConfig.DEBUG) {
-            Log.i(TAG, msg)
-            println("[UsbMediaReceiver] $msg")
-        }
         onLog("[USB] $msg")
     }
 }

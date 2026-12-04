@@ -880,3 +880,19 @@ sequenceDiagram
   - Plan & Code reviewed via subagents (`fbdb7f4c`, `68727f1f`); all findings fixed and covered by new `ProtocolTest` assertions (`testTcpMediaReceiverPeerAdmissionAndFastReconnect`, `testNetworkMonitorUsbTetherHelpers`, `testRtspWiredUsbPeerGuardAndPresentationUrlScope`).
   - `dotnet build tools\usb-sender\SecondScreenUsbSender.csproj` passed (0 warnings, 0 errors); `.\gradlew.bat test assembleDebug assembleRelease --no-daemon` passed (`BUILD SUCCESSFUL`).
   - Verified live on OnePlus Pad 2 (`4a0a11c1`): unauthorized Wi-Fi connections on `192.168.0.197:7236` and `:19001` rejected during `WIRED_USB` mode; live `1920x1080 @ 30 FPS` stream regression passed (`154 frames`); `dumpsys tethering` confirmed `mUsbTetheringFunction: RNDIS` matching `NetworkMonitor`. (Live `--mode tether` over active RNDIS switch awaits toggling **USB tethering** on the tablet UI without interrupting ADB.)
+
+
+### USB & Log Pipeline Cleanup (`fix/usb-logs-teardown-perf`)
+- **Clean RTSP `TEARDOWN` Distinction (`RtspServer.kt`, `SecondScreenService.kt`)**:
+  - Added `teardownReceived` flag + `onCleanTeardown` callback so `TEARDOWN` / `wfd_trigger_method: TEARDOWN` breaks `handleSession` cleanly after `200 OK` and returns straight to `DISCOVERING` standby (`_reconnectAttempts = 0`) instead of triggering `Stream interrupted unexpectedly` auto-recovery twice.
+  - Extracted shared `resetActiveMediaPipeline(stopRtspServer)` helper in `SecondScreenService.kt`.
+  - Updated `RtspServer` to negotiate `RTP/AVP/TCP;unicast;client_port=19001` in `M6 SETUP` and report `USB TCP port 19001` in `M7 PLAY` when `isWiredUsbMode` is true.
+- **Single-Emit Logging & `LOG_FLOWCTRL` Quota Fix (`RtspServer.kt`, `TcpMediaReceiver.kt`, `VideoDecoder.kt`, `UibcManager.kt`)**:
+  - Removed redundant `Log.*` and `println` duplicates in child components so `SecondScreenService.addLog` is the single logger, preventing Android `logd` 300 rows/s quota drops.
+- **Single-Init `VideoDecoder`, Lazy USB `AudioPlayer` & 1 MB Frame Headroom (`VideoDecoder.kt`, `TcpMediaReceiver.kt`, `SecondScreenService.kt`, `Program.cs`)**:
+  - Deferred `MediaCodec` creation in `VideoDecoder.initCodec` until initial SPS/PPS arrives, and cleared `isConfigured = false` before `codec.stop()`, eliminating startup double-create/release flicker.
+  - Raised `TcpMediaReceiver.MAX_FRAME_BYTES` to `1024 * 1024` (1 MB) for dense 1080p/3K desktop keyframes, and made USB `AudioPlayer.start()` lazy on the first `onAudioAccessUnit` frame.
+  - Fixed `tools/usb-sender/Program.cs` so `Ctrl+C` / `--seconds` cancellation always dispatches RTSP `TEARDOWN` before closing the socket, and added an M3 UDP-mode warning if the tablet is not in `Wired USB`.
+- **Verification**:
+  - Added `testRtspCleanTeardownAndUsbSetupTransportAndLargeTcpFrame` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
+  - Verified live on `OnePlus Pad 2 / 4a0a11c1` (`pid 12058`, 10s RNDIS tether run, `200 frames`): zero `LOG_FLOWCTRL`, single `c2.qti.avc.decoder` init (`1920x1088`, `discardFps=0`), zero `AudioTrack` waste, and clean `TEARDOWN` -> standby transition.

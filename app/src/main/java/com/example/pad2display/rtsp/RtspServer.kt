@@ -82,6 +82,8 @@ class RtspServer(
     private var lastIdrRequestTimeMs: Long = 0L
     @Volatile
     private var negotiatedUibcPort: Int? = null
+    @Volatile
+    private var teardownReceived = false
 
     companion object {
         internal fun isSameEndpoint(recordedRemote: String?, ip: String, port: Int): Boolean {
@@ -105,6 +107,12 @@ class RtspServer(
      * media receivers can pre-authorize [remoteIp] with zero race window.
      */
     var onPeerSetupCompleted: ((remoteIp: String) -> Unit)? = null
+
+    /**
+     * Triggered when the remote Source terminates the stream cleanly via RTSP TEARDOWN
+     * or `wfd_trigger_method: TEARDOWN`, distinguishing clean endings from unexpected drops.
+     */
+    var onCleanTeardown: (() -> Unit)? = null
 
     internal fun isAllowedWiredUsbPeer(addr: InetAddress?, localAddr: InetAddress? = null): Boolean {
         if (addr == null) return false
@@ -498,6 +506,7 @@ class RtspServer(
         currentSessionId = ""
         currentPresentationUrl = ""
         negotiatedUibcPort = null
+        teardownReceived = false
 
         var receivedAnyMessage = false
         var fallbackM1Job: Job? = null
@@ -589,7 +598,10 @@ class RtspServer(
                     val response = handleRtspRequest(lines, body, writer, remoteIp)
                     if (response != null) {
                         sendMessage(writer, response)
-                        log("Sent response to $remoteAddr:\n$response")
+                        log("Sent response to $remoteAddr (${response.lineSequence().firstOrNull().orEmpty()})")
+                    }
+                    if (teardownReceived) {
+                        break
                     }
                 }
             }
@@ -616,7 +628,11 @@ class RtspServer(
                     sessionId = "None",
                     presentationUrl = "None"
                 )
-                onStreamStopped()
+                if (teardownReceived && onCleanTeardown != null) {
+                    onCleanTeardown?.invoke()
+                } else {
+                    onStreamStopped()
+                }
             }
             log("Session disconnected: $remoteAddr")
         }
@@ -779,10 +795,10 @@ class RtspServer(
                 }
 
                 if (isTriggerTeardown) {
-                    log(">>> Received wfd_trigger_method: TEARDOWN from Source! Closing stream...")
+                    log(">>> Received wfd_trigger_method: TEARDOWN from Source! Closing stream cleanly...")
+                    teardownReceived = true
                     _engineState.value = _engineState.value.copy(isStreaming = false)
                     onUibcDisabled?.invoke()
-                    onStreamStopped()
                     return okResponse
                 }
 
@@ -791,10 +807,10 @@ class RtspServer(
 
             // Stage 9: TEARDOWN
             "TEARDOWN" -> {
-                log(">>> Received TEARDOWN from Source! Stopping media stream...")
+                log(">>> Received TEARDOWN from Source! Stopping media stream cleanly...")
+                teardownReceived = true
                 _engineState.value = _engineState.value.copy(isStreaming = false)
                 onUibcDisabled?.invoke()
-                onStreamStopped()
                 buildString {
                     append("RTSP/1.0 200 OK\r\n")
                     append("CSeq: $cSeq\r\n")
@@ -858,9 +874,11 @@ class RtspServer(
         // Check if this is the response to M7 PLAY (Range header present or Session header without Transport)
         val hasRange = lines.any { it.startsWith("Range:", ignoreCase = true) }
         if (hasRange || (currentSessionId.isNotEmpty() && !_engineState.value.isStreaming)) {
-            log(">>> Stage 7 & 8 Complete: PLAY acknowledged by Windows Source! Streaming is LIVE on UDP port $rtpPort!")
+            val activePort = if (isWiredUsbMode) com.example.pad2display.media.DEFAULT_USB_TCP_PORT else rtpPort
+            val transportName = if (isWiredUsbMode) "USB TCP" else "UDP"
+            log(">>> Stage 7 & 8 Complete: PLAY acknowledged by Windows Source! Streaming is LIVE on $transportName port $activePort!")
             _engineState.value = _engineState.value.copy(isStreaming = true)
-            onStreamStarted(remoteIp, rtpPort)
+            onStreamStarted(remoteIp, activePort)
             startKeepAlive()
 
             // Post-PLAY: Re-verify and trigger UIBC connection if port was negotiated
@@ -881,11 +899,16 @@ class RtspServer(
     private suspend fun sendM6Setup(writer: OutputStreamWriter, remoteIp: String) = withContext(Dispatchers.IO) {
         val setupUrl = resolveStreamUrl(remoteIp)
         val cseq = sinkCSeq.getAndIncrement()
+        val transportHeader = if (isWiredUsbMode) {
+            "Transport: RTP/AVP/TCP;unicast;client_port=${com.example.pad2display.media.DEFAULT_USB_TCP_PORT}\r\n"
+        } else {
+            "Transport: RTP/AVP/UDP;unicast;client_port=$rtpPort\r\n"
+        }
 
         val m6 = buildString {
             append("SETUP $setupUrl RTSP/1.0\r\n")
             append("CSeq: $cseq\r\n")
-            append("Transport: RTP/AVP/UDP;unicast;client_port=$rtpPort\r\n")
+            append(transportHeader)
             append("\r\n")
         }
         sendMessage(writer, m6)
@@ -983,10 +1006,6 @@ class RtspServer(
     }
 
     private fun log(message: String) {
-        if (BuildConfig.DEBUG) {
-            Log.w(TAG, message)
-            println("[RtspEngine] $message")
-        }
         onLog("[RTSP] $message")
     }
 }
