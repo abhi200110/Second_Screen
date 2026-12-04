@@ -107,6 +107,9 @@ class SecondScreenService : Service() {
     private val _connectionMode = MutableStateFlow(MirrorConnectionMode.INFRASTRUCTURE_MICE)
     val connectionMode: StateFlow<MirrorConnectionMode> = _connectionMode.asStateFlow()
 
+    private val _isDiscoverable = MutableStateFlow(true)
+    val isDiscoverable: StateFlow<Boolean> = _isDiscoverable.asStateFlow()
+
     private val _resolutionPreference = MutableStateFlow(ResolutionPreference.FHD_1080P)
     val resolutionPreference: StateFlow<ResolutionPreference> = _resolutionPreference.asStateFlow()
 
@@ -187,7 +190,9 @@ class SecondScreenService : Service() {
         Log.i(TAG, "onStartCommand received action: $action")
         when (action) {
             ACTION_START -> {
-                restartActiveMode()
+                if (_isDiscoverable.value) {
+                    restartActiveMode()
+                }
             }
             ACTION_DISCONNECT -> {
                 addLog("Disconnect requested via notification or UI action")
@@ -209,7 +214,7 @@ class SecondScreenService : Service() {
         _connectionState.value = ConnectionState.DISCONNECTED
 
         try {
-            miceDiscovery.stopAdvertising()
+            miceDiscovery.release()
         } catch (_: Exception) {}
         try {
             miceServer.release()
@@ -348,7 +353,7 @@ class SecondScreenService : Service() {
                 rtpReceiver.expectedSenderIp = null
                 rtpReceiver.stop()
                 audioPlayer.stop()
-                videoDecoder.releaseCodec()
+                videoDecoder.resetSession()
 
                 // Milestone 14: Network drop & auto-recovery with exponential backoff
                 if (_connectionState.value == ConnectionState.STREAMING || _connectionState.value == ConnectionState.INTERRUPTED) {
@@ -511,11 +516,11 @@ class SecondScreenService : Service() {
      * MediaCodec.setOutputSurface dynamically binds without dropping the session!
      */
     fun attachSurface(surface: Surface) {
+        if (lastRenderSurface === surface && surface.isValid && videoDecoder.isSurfaceAttached(surface)) {
+            return
+        }
         lastRenderSurface = surface
         videoDecoder.setSurface(surface)
-        if (_connectionState.value == ConnectionState.STREAMING) {
-            rtspServer.requestIdrFrame()
-        }
         addLog("Surface attached to VideoDecoder (${surface.isValid})")
     }
 
@@ -530,12 +535,43 @@ class SecondScreenService : Service() {
     }
 
     /**
+     * Toggle receiver discoverability ON/OFF.
+     * When turned OFF, stops mDNS/RTSP/MICE discovery and immediately disconnects any active session.
+     */
+    fun setDiscoverable(enabled: Boolean) {
+        _isDiscoverable.value = enabled
+        if (!enabled) {
+            addLog("Discoverability OFF — hiding receiver and disconnecting any active session...")
+            reconnectJob?.cancel()
+            reconnectJob = null
+            activePeerIp = null
+            // Set DISCONNECTED BEFORE stopping rtspServer so onStreamStopped() will not auto-reconnect
+            _connectionState.value = ConnectionState.DISCONNECTED
+            try { miceDiscovery.stopAdvertising() } catch (_: Exception) {}
+            try { miceServer.stop() } catch (_: Exception) {}
+            try { uibcManager.disconnect() } catch (_: Exception) {}
+            try { audioPlayer.stop() } catch (_: Exception) {}
+            rtspServer.stop()
+            rtpReceiver.stop()
+            videoDecoder.resetSession()
+            updateNotification()
+        } else {
+            addLog("Discoverability ON — starting receiver listeners...")
+            restartActiveMode(force = true)
+        }
+    }
+
+    /**
      * Select active connection mode (MS-MICE Wi-Fi Router vs Direct P2P)
      */
     fun setConnectionMode(mode: MirrorConnectionMode) {
         _connectionMode.value = mode
         addLog("Connection mode set to: ${mode.title}")
-        restartActiveMode()
+        if (_isDiscoverable.value) {
+            restartActiveMode()
+        } else {
+            updateNotification()
+        }
     }
 
     /**
@@ -548,19 +584,29 @@ class SecondScreenService : Service() {
     }
 
     /**
-     * Restart current connection mode listeners
+     * Restart current connection mode listeners.
+     * When [force] is true, forces a fresh mDNS re-advertisement and RTSP check.
      */
-    fun restartActiveMode() {
+    fun restartActiveMode(force: Boolean = false) {
+        if (!_isDiscoverable.value) {
+            _connectionState.value = ConnectionState.DISCONNECTED
+            updateNotification()
+            return
+        }
         when (_connectionMode.value) {
             MirrorConnectionMode.INFRASTRUCTURE_MICE -> {
-                addLog("Starting MS-MICE listeners (mDNS + TCP 7250 + RTSP 7236)...")
+                addLog(if (force) "Refreshing MS-MICE discoverability (mDNS + TCP 7250 + RTSP 7236)..." else "Starting MS-MICE listeners (mDNS + TCP 7250 + RTSP 7236)...")
                 _connectionState.value = ConnectionState.DISCOVERING
-                miceDiscovery.startAdvertising("OnePlus Pad 2")
+                if (force) {
+                    miceDiscovery.restartAdvertising("OnePlus Pad 2")
+                } else {
+                    miceDiscovery.startAdvertising("OnePlus Pad 2")
+                }
                 miceServer.start()
                 rtspServer.start(DEFAULT_RTSP_PORT)
             }
             MirrorConnectionMode.DIRECT_P2P -> {
-                addLog("Starting Direct P2P listener (RTSP 7236)...")
+                addLog(if (force) "Refreshing Direct P2P listener (RTSP 7236)..." else "Starting Direct P2P listener (RTSP 7236)...")
                 _connectionState.value = ConnectionState.DISCOVERING
                 miceDiscovery.stopAdvertising()
                 miceServer.stop()
@@ -574,7 +620,9 @@ class SecondScreenService : Service() {
      * Disconnect active streaming session and return to discovery standby
      */
     fun disconnectSession() {
-        if (_connectionState.value == ConnectionState.DISCONNECTED || _connectionState.value == ConnectionState.DISCOVERING) {
+        if (_connectionState.value == ConnectionState.DISCONNECTED ||
+            (_connectionState.value == ConnectionState.DISCOVERING && _isDiscoverable.value)
+        ) {
             return
         }
         addLog("Disconnecting streaming session...")
@@ -582,7 +630,7 @@ class SecondScreenService : Service() {
         reconnectJob = null
         activePeerIp = null
         // Transition out of STREAMING/INTERRUPTED BEFORE stopping rtspServer so onStreamStopped() does not trigger auto-reconnect
-        _connectionState.value = ConnectionState.DISCOVERING
+        _connectionState.value = if (_isDiscoverable.value) ConnectionState.DISCOVERING else ConnectionState.DISCONNECTED
         try {
             uibcManager.disconnect()
         } catch (_: Exception) {}
@@ -591,21 +639,44 @@ class SecondScreenService : Service() {
         } catch (_: Exception) {}
         rtspServer.stop()
         rtpReceiver.stop()
-        videoDecoder.releaseCodec()
-        restartActiveMode()
-        updateNotification()
+        videoDecoder.resetSession()
+        if (_isDiscoverable.value) {
+            restartActiveMode()
+        } else {
+            updateNotification()
+        }
     }
 
     /**
      * Forward P2P group status events from P2pDiagnosticsController
      */
     fun onP2pConnected(isGroupOwner: Boolean, goAddress: String) {
+        if (!_isDiscoverable.value) {
+            addLog("Ignored P2P group connection while Discoverable is OFF")
+            return
+        }
+        val currentState = _connectionState.value
+        val rtspState = rtspServer.serverState.value
         if (!isGroupOwner) {
+            val samePeerActive = (currentState == ConnectionState.STREAMING ||
+                currentState == ConnectionState.NEGOTIATING ||
+                currentState == ConnectionState.CONNECTING) &&
+                rtspState.mode == "CLIENT" &&
+                rtspState.remoteAddress?.removePrefix("/")?.startsWith("$goAddress:") == true &&
+                (rtspState.isConnected || rtspState.isRunning)
+            if (samePeerActive) {
+                addLog("[Wi-Fi Direct] Ignored duplicate P2P group notification for active peer $goAddress")
+                return
+            }
             addLog(">>> [Wi-Fi Direct] Group established! Windows is GO at $goAddress. Connecting RTSP Client...")
             _connectionState.value = ConnectionState.CONNECTING
             updateNotification()
             rtspServer.connectAsClient(goAddress, DEFAULT_RTSP_PORT)
         } else {
+            if (currentState == ConnectionState.STREAMING || currentState == ConnectionState.NEGOTIATING) {
+                addLog("[Wi-Fi Direct] Ignored duplicate P2P GO notification during active session")
+                return
+            }
             addLog(">>> [Wi-Fi Direct] Group established! Tablet is GO. RTSP Server listening on $DEFAULT_RTSP_PORT...")
             _connectionState.value = ConnectionState.DISCOVERING
             rtspServer.start(DEFAULT_RTSP_PORT)
@@ -622,7 +693,15 @@ class SecondScreenService : Service() {
 
     fun addLog(msg: String) {
         val time = LocalTime.now().format(logTimeFormatter)
-        val entry = "[$time] $msg"
+        val safeMsg = if (BuildConfig.DEBUG) {
+            msg
+        } else {
+            // Redact IPv4/port pairs and truncate multi-line RTSP headers in release builds
+            msg.lineSequence().firstOrNull().orEmpty()
+                .replace(Regex("\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?\\b"), "<peer>")
+                .take(120)
+        }
+        val entry = "[$time] $safeMsg"
         _eventLogs.update { current -> listOf(entry) + current.take(49) }
         if (BuildConfig.DEBUG) {
             Log.w(TAG, msg)
@@ -653,18 +732,16 @@ class SecondScreenService : Service() {
     // Notifications & Foreground Service
     // ------------------------------------------------------------------------
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "SecondScreen Wireless Display",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps wireless display connection and video decoding active"
-                setShowBadge(false)
-            }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "SecondScreen Wireless Display",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Keeps wireless display connection and video decoding active"
+            setShowBadge(false)
         }
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.createNotificationChannel(channel)
     }
 
     private fun startForegroundServiceNotification() {

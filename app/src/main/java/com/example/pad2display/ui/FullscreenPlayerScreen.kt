@@ -4,6 +4,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -100,6 +101,8 @@ fun FullscreenPlayerScreen(
     var showControls by remember { mutableStateOf(false) }
     var showResMenu by remember { mutableStateOf(false) }
 
+    BackHandler(onBack = onBack)
+
     val coroutineScope = rememberCoroutineScope()
     val uibcState by (uibcManager?.state ?: remember { MutableStateFlow(UibcState()) }).collectAsState()
 
@@ -147,7 +150,12 @@ fun FullscreenPlayerScreen(
             AndroidView(
                 modifier = surfaceModifier,
                 factory = { context ->
-                    SurfaceView(context).apply {
+                    object : SurfaceView(context) {
+                        override fun performClick(): Boolean {
+                            super.performClick()
+                            return true
+                        }
+                    }.apply {
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
                                 onAttachSurface(holder.surface)
@@ -187,6 +195,7 @@ fun FullscreenPlayerScreen(
 
                             if (!isTouchEnabled || uibcManager == null || !uibcManager.isUibcConnected.value) {
                                 if (event.action == MotionEvent.ACTION_UP) {
+                                    view.performClick()
                                     showControls = !showControls
                                 }
                                 return@setOnTouchListener true

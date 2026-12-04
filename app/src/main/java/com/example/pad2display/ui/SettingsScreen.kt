@@ -41,19 +41,25 @@ fun SettingsScreen(
     connectionMode: MirrorConnectionMode,
     resolutionPreference: ResolutionPreference = ResolutionPreference.FHD_1080P,
     scaleMode: DisplayScaleMode = DisplayScaleMode.FIT,
+    keepScreenAwake: Boolean = true,
+    smartDoubleClick: Boolean = true,
+    doubleTapStabilizer: Boolean = true,
+    longPressRightClick: Boolean = true,
+    isAudioMuted: Boolean = false,
     isDeveloperModeEnabled: Boolean = true,
     onSelectResolution: (ResolutionPreference) -> Unit = {},
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
+    onToggleKeepScreenAwake: (Boolean) -> Unit = {},
+    onToggleSmartDoubleClick: (Boolean) -> Unit = {},
+    onToggleDoubleTapStabilizer: (Boolean) -> Unit = {},
+    onToggleLongPressRightClick: (Boolean) -> Unit = {},
+    onToggleAudioMuted: (Boolean) -> Unit = {},
     onToggleDeveloperMode: (Boolean) -> Unit = {},
     onOpenDeveloperScreen: () -> Unit = {},
     onClearLogs: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var keepScreenAwake by remember { mutableStateOf(true) }
-    var smartDoubleClick by remember { mutableStateOf(true) }
-    var doubleTapStabilizer by remember { mutableStateOf(true) }
-    var longPressRightClick by remember { mutableStateOf(true) }
-    var selectedAudioRouting by remember { mutableStateOf("Passthrough") }
+    val selectedAudioRouting = if (isAudioMuted) "Mute" else "Speaker"
 
     Column(
         modifier = modifier
@@ -170,9 +176,9 @@ fun SettingsScreen(
                 LovableLabel(text = "Audio Routing")
                 Spacer(modifier = Modifier.height(10.dp))
                 LovableSegmentedControl(
-                    options = listOf("Passthrough", "Mute", "Local"),
+                    options = listOf("Speaker", "Mute"),
                     selectedOption = selectedAudioRouting,
-                    onOptionSelected = { selectedAudioRouting = it }
+                    onOptionSelected = { onToggleAudioMuted(it == "Mute") }
                 )
             }
         }
@@ -189,22 +195,22 @@ fun SettingsScreen(
                     LovableToggle(
                         label = "Keep screen awake while streaming",
                         checked = keepScreenAwake,
-                        onCheckedChange = { keepScreenAwake = it }
+                        onCheckedChange = onToggleKeepScreenAwake
                     )
                     LovableToggle(
                         label = "Smart Double-Click (Tap to open Windows apps)",
                         checked = smartDoubleClick,
-                        onCheckedChange = { smartDoubleClick = it }
+                        onCheckedChange = onToggleSmartDoubleClick
                     )
                     LovableToggle(
                         label = "Coordinate stabilization (Anti-finger-jitter)",
                         checked = doubleTapStabilizer,
-                        onCheckedChange = { doubleTapStabilizer = it }
+                        onCheckedChange = onToggleDoubleTapStabilizer
                     )
                     LovableToggle(
                         label = "Long-Press right click (Windows context menu)",
                         checked = longPressRightClick,
-                        onCheckedChange = { longPressRightClick = it }
+                        onCheckedChange = onToggleLongPressRightClick
                     )
                     LovableToggle(
                         label = "Show developer diagnostics tab",

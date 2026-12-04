@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.example.pad2display.diagnostic.P2pDiagnosticsController
+import com.example.pad2display.service.MirrorConnectionMode
 import com.example.pad2display.service.SecondScreenService
 import com.example.pad2display.ui.MainAppScaffold
 import com.example.pad2display.ui.SecondScreenTheme
@@ -41,6 +42,10 @@ class MainActivity : ComponentActivity() {
             SecondScreenTheme {
                 val context = LocalContext.current
                 val service by SecondScreenService.instance.collectAsState()
+                val p2pData by p2pController.p2pStateFlow.collectAsState()
+                val activeMode = service?.connectionMode?.collectAsState()?.value
+                    ?: MirrorConnectionMode.INFRASTRUCTURE_MICE
+                val isDiscoverableEnabled = service?.isDiscoverable?.collectAsState()?.value ?: true
 
                 // Bridge Wi-Fi Direct P2P lifecycle to Foreground Service
                 DisposableEffect(p2pController, service) {
@@ -56,20 +61,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Continuous P2P discovery in background so Windows Win+K finds the tablet
-                LaunchedEffect(Unit) {
-                    p2pController.configureWfdSink(true) { success, msg ->
-                        service?.addLog("WFD Sink: $msg")
-                    }
-                    p2pController.startDiscovery { success, msg ->
-                        service?.addLog("P2P Discovery: $msg")
-                    }
-                    while (true) {
-                        delay(40000)
-                        p2pController.startDiscovery { success, msg ->
-                            if (!success && !msg.contains("BUSY", ignoreCase = true)) {
-                                service?.addLog("P2P Discovery Refresh: $msg")
+                // Continuous P2P discovery only when Discoverable is ON and Direct P2P mode is active
+                LaunchedEffect(activeMode, isDiscoverableEnabled, service) {
+                    if (isDiscoverableEnabled && activeMode == MirrorConnectionMode.DIRECT_P2P) {
+                        p2pController.configureWfdSink(true) { _, msg ->
+                            service?.addLog("WFD Sink: $msg")
+                        }
+                        p2pController.startDiscovery { _, msg ->
+                            service?.addLog("P2P Discovery: $msg")
+                        }
+                        p2pController.refreshDiagnostics()
+                        while (true) {
+                            delay(40000)
+                            p2pController.startDiscovery { success, msg ->
+                                if (!success && !msg.contains("BUSY", ignoreCase = true)) {
+                                    service?.addLog("P2P Discovery Refresh: $msg")
+                                }
                             }
+                            p2pController.refreshDiagnostics()
+                        }
+                    } else {
+                        p2pController.stopDiscovery { _, _ -> }
+                        if (!isDiscoverableEnabled) {
+                            p2pController.configureWfdSink(false) { _, _ -> }
                         }
                     }
                 }
@@ -111,7 +125,41 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Render Modern 5-Tab Visily App Scaffold
-                MainAppScaffold(service = service)
+                MainAppScaffold(
+                    service = service,
+                    isWfdBeaconActive = p2pData.isWfdBeaconActive,
+                    isP2pDiscoveryActive = p2pData.isDiscoveryActive,
+                    onToggleDiscoverable = { enabled ->
+                        service?.setDiscoverable(enabled)
+                        if (enabled) {
+                            if (activeMode == MirrorConnectionMode.DIRECT_P2P) {
+                                p2pController.configureWfdSink(true) { _, msg ->
+                                    service?.addLog("WFD Sink: $msg")
+                                }
+                                p2pController.forceRestartDiscovery { _, msg ->
+                                    service?.addLog("Discoverable ON (P2P): $msg")
+                                }
+                            }
+                        } else {
+                            p2pController.stopDiscovery { _, _ -> }
+                            p2pController.removeP2pGroup { _, _ -> }
+                            p2pController.configureWfdSink(false) { _, _ -> }
+                        }
+                        p2pController.refreshDiagnostics()
+                    },
+                    onMakeDiscoverable = {
+                        service?.setDiscoverable(true)
+                        if (activeMode == MirrorConnectionMode.DIRECT_P2P) {
+                            p2pController.configureWfdSink(true) { _, msg ->
+                                service?.addLog("WFD Sink: $msg")
+                            }
+                            p2pController.forceRestartDiscovery { _, msg ->
+                                service?.addLog("Make Discoverable (P2P): $msg")
+                            }
+                        }
+                        p2pController.refreshDiagnostics()
+                    }
+                )
             }
         }
     }

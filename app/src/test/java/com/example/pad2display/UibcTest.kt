@@ -355,8 +355,8 @@ class UibcTest {
         val octet1 = bb.get().toInt() and 0xFF
         val totalLength = bb.short.toInt() and 0xFFFF
 
-        assertEquals("Octet 0 must be 0x01 for Version 0, T=0, Category=HIDC", 0x01, octet0)
-        assertEquals("Octet 1 must be 0x00 for Reserved", 0x00, octet1)
+        assertEquals("Octet 0 must be 0x00 for Version 0, T=0, Reserved=0", 0x00, octet0)
+        assertEquals("Octet 1 must be 0x01 for Input Category=HIDC", 0x01, octet1)
         assertEquals("Total length must match packet size", 92, totalLength)
 
         val path = bb.get().toInt() and 0xFF
@@ -390,8 +390,8 @@ class UibcTest {
         assertEquals(18, downPacket.size)
 
         val bb = ByteBuffer.wrap(downPacket).order(ByteOrder.BIG_ENDIAN)
-        assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 0: HIDC
-        assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 1: Reserved
+        assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 0: Version 0, T=0, Reserved
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 1: HIDC
         assertEquals(18, bb.short.toInt() and 0xFFFF) // Length
 
         assertEquals(1, bb.get().toInt() and 0xFF) // USB
@@ -453,8 +453,8 @@ class UibcTest {
         assertEquals(14, packet.size)
 
         val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-        assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 0: HIDC
-        assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 1: Reserved
+        assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 0: Version 0, T=0, Reserved
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 1: HIDC
         assertEquals(14, bb.short.toInt() and 0xFFFF) // Length
 
         assertEquals(1, bb.get().toInt() and 0xFF) // USB
@@ -486,8 +486,8 @@ class UibcTest {
         assertEquals(18, packet.size)
 
         val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-        assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 0: HIDC
-        assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 1: Reserved
+        assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 0: Version 0, T=0, Reserved
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 1: HIDC
         assertEquals(18, bb.short.toInt() and 0xFFFF) // Length
 
         assertEquals(1, bb.get().toInt() and 0xFF) // USB

@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.util.Log
 import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.CancellationException
@@ -253,10 +254,18 @@ class AudioPlayer(
 
                 _audioPacketsReceived.value = packetCount.incrementAndGet()
 
-                if (unit.isAac) {
-                    processAacFrame(unit)
-                } else {
-                    processLpcmFrame(unit)
+                try {
+                    if (unit.isAac) {
+                        processAacFrame(unit)
+                    } else {
+                        processLpcmFrame(unit)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isActive && BuildConfig.DEBUG) {
+                        Log.w(TAG, "Audio input warning: ${e.message}")
+                    }
                 }
             }
         }
@@ -371,7 +380,9 @@ class AudioPlayer(
         try {
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount)
             format.setInteger(MediaFormat.KEY_AAC_PROFILE, 2) // AAC-LC
-            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
 
             val csd0 = AdtsHeader.buildAudioSpecificConfig(2, sampleRate, channelCount)

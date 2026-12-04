@@ -54,6 +54,7 @@ import com.example.pad2display.ui.components.LovablePanel
 import com.example.pad2display.ui.components.LovableProgressBar
 import com.example.pad2display.ui.components.LovableReadout
 import com.example.pad2display.ui.components.dimensionsLabel
+import java.util.Locale
 
 /**
  * Diagnostics Screen matching the Lovable UI Design System with 100% Real Protocol & System Telemetry.
@@ -78,6 +79,7 @@ fun DeveloperScreen(
     networkLinkSpeed: Int = 0,
     reconnectAttempts: Int = 0,
     streamFps: Int = 60,
+    isWfdBeaconActive: Boolean = false,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
     onClearLogs: () -> Unit = {},
@@ -92,7 +94,7 @@ fun DeveloperScreen(
     val usedMemoryMb = ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).toInt()
     val totalAllocatedMb = (runtime.totalMemory() / (1024 * 1024)).toInt()
     val maxHeapMb = (runtime.maxMemory() / (1024 * 1024)).toInt()
-    val mbsReceived = String.format("%.2f", rtpStats.bytesReceived / (1024.0 * 1024.0))
+    val mbsReceived = String.format(Locale.US, "%.2f", rtpStats.bytesReceived / (1024.0 * 1024.0))
 
     LaunchedEffect(eventLogs.size) {
         if (eventLogs.isNotEmpty()) {
@@ -190,7 +192,14 @@ fun DeveloperScreen(
                         LovableReadout("Active Mode", if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "Wi-Fi Router (MS-MICE)" else "Direct 802.11 P2P")
                         LovableReadout("Source Host", if (isStreaming) rtspState.remoteAddress else "None (Waiting for Cast)")
                         LovableReadout("mDNS Discovery", if (miceDiscoveryState.isAdvertising) "ACTIVE (:7250)" else "IDLE")
-                        LovableReadout("WFD Sink Beacon", if (connectionMode == MirrorConnectionMode.DIRECT_P2P) "ACTIVE (AGO :7236)" else "INFRASTRUCTURE")
+                        LovableReadout(
+                            "WFD Sink Beacon",
+                            when {
+                                connectionMode != MirrorConnectionMode.DIRECT_P2P -> "INFRASTRUCTURE"
+                                isWfdBeaconActive -> "ACTIVE (UID 2000 :7236)"
+                                else -> "INACTIVE (Shell Helper needed)"
+                            }
+                        )
                     }
 
                     // Group 2: RTSP Engine
@@ -271,7 +280,7 @@ fun DeveloperScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         LovableReadout("Heap Allocated", "$totalAllocatedMb MB")
                         LovableReadout("Heap Maximum Limit", "$maxHeapMb MB")
-                        LovableReadout("Device Hardware", "Snapdragon 8 Gen 3")
+                        LovableReadout("Device Hardware", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
                     }
                 }
 

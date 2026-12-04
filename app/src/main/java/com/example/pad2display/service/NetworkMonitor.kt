@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 
 private const val TAG = "NetworkMonitor"
@@ -170,6 +171,45 @@ class NetworkMonitor(
             val shift = attempt.coerceIn(0, 4)
             val computed = baseDelay * (1L shl shift)
             return computed.coerceAtMost(15000L)
+        }
+
+        /**
+         * Resolves the local IPv4 address sharing a /24 subnet with [destIp], or on a p2p interface.
+         */
+        fun findLocalAddressForDestination(destIp: String): InetAddress? {
+            try {
+                val destParts = destIp.split(".").mapNotNull { it.toIntOrNull() }
+                val ifaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
+
+                for (iface in ifaces) {
+                    if (!iface.isUp || iface.isLoopback) continue
+                    for (ifAddr in iface.interfaceAddresses) {
+                        val addr = ifAddr.address
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val localParts = addr.hostAddress?.split(".")?.mapNotNull { it.toIntOrNull() } ?: emptyList()
+                            if (localParts.size >= 3 && destParts.size >= 3 &&
+                                localParts[0] == destParts[0] &&
+                                localParts[1] == destParts[1] &&
+                                localParts[2] == destParts[2]
+                            ) {
+                                return addr
+                            }
+                        }
+                    }
+                }
+
+                for (iface in ifaces) {
+                    if (!iface.isUp || iface.isLoopback) continue
+                    if (iface.name.contains("p2p", ignoreCase = true)) {
+                        for (addr in iface.inetAddresses) {
+                            if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                return addr
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            return null
         }
     }
 
