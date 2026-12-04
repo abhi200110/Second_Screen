@@ -89,6 +89,7 @@ fun HomeScreen(
     isDiscoveryActive: Boolean = true,
     isWfdBeaconActive: Boolean = false,
     usbTetherIp: String? = null,
+    isAoaConnected: Boolean = false,
     onSelectMode: (MirrorConnectionMode) -> Unit,
     onToggleDiscoverable: (Boolean) -> Unit = {},
     onNavigateTab: (NavTab) -> Unit,
@@ -179,8 +180,11 @@ fun HomeScreen(
                         text = when (connectionMode) {
                             MirrorConnectionMode.INFRASTRUCTURE_MICE -> "WLAN · 5 GHz (MS-MICE)"
                             MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
-                            MirrorConnectionMode.WIRED_USB ->
-                                if (usbTetherIp != null) "USB Tethering ($usbTetherIp)" else "USB-C Cable (Tether / ADB)"
+                            MirrorConnectionMode.WIRED_USB -> when {
+                                isAoaConnected -> "USB-C AOA (Driverless WinUSB)"
+                                usbTetherIp != null -> "USB Tethering ($usbTetherIp)"
+                                else -> "USB-C Cable (AOA / Tether / ADB)"
+                            }
                         },
                         color = LovableTheme.colors.muted,
                         fontSize = 10.sp,
@@ -406,7 +410,9 @@ fun HomeScreen(
                                 text = when {
                                     isStreaming -> "Active Display Stream"
                                     !isDiscoverable -> "Receiver hidden • Toggle Discoverable ON to cast"
-                                    connectionMode == MirrorConnectionMode.WIRED_USB -> "Listening over USB (RTSP :7236 • TS/TCP :19001)"
+                                    connectionMode == MirrorConnectionMode.WIRED_USB ->
+                                        if (isAoaConnected) "Listening over USB (AOA SSU2 Bulk)"
+                                        else "Listening over USB (RTSP :7236 • TS/TCP :19001)"
                                     else -> "Listening for Windows Win + K casting"
                                 },
                                 color = LovableTheme.colors.muted,
@@ -709,7 +715,9 @@ fun HomeScreen(
                                 text = when (connectionMode) {
                                     MirrorConnectionMode.INFRASTRUCTURE_MICE -> "$streamResolution @ $streamFps FPS · Wi-Fi Router (MICE :7250)"
                                     MirrorConnectionMode.DIRECT_P2P -> "$streamResolution @ $streamFps FPS · Direct P2P (:7236)"
-                                    MirrorConnectionMode.WIRED_USB -> "$streamResolution @ $streamFps FPS · Wired USB (:19001)"
+                                    MirrorConnectionMode.WIRED_USB ->
+                                        if (isAoaConnected) "$streamResolution @ $streamFps FPS · Wired USB (AOA)"
+                                        else "$streamResolution @ $streamFps FPS · Wired USB (:19001)"
                                 },
                                 color = LovableTheme.colors.muted,
                                 fontSize = 12.sp,
@@ -743,8 +751,11 @@ fun HomeScreen(
                         stepNumber = "1",
                         title = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Plug USB-C" else "Win + K",
                         description = if (connectionMode == MirrorConnectionMode.WIRED_USB) {
-                            if (usbTetherIp != null) "USB Tether active at $usbTetherIp"
-                            else "Enable USB Tethering (No ADB) or USB Debugging"
+                            when {
+                                isAoaConnected -> "AOA USB Accessory active (no ADB or tether needed)"
+                                usbTetherIp != null -> "USB Tether active at $usbTetherIp"
+                                else -> "Plug USB-C with PC tray running, or toggle USB Tethering"
+                            }
                         } else {
                             "Press Windows + K on your PC to open Cast"
                         },
