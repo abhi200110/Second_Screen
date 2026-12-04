@@ -2,6 +2,7 @@ package com.example.pad2display.media
 
 import android.util.Log
 import com.example.pad2display.BuildConfig
+import com.example.pad2display.service.NetworkMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,17 +25,18 @@ private const val TAG = "TcpMediaReceiver"
 const val DEFAULT_USB_TCP_PORT = 19001
 
 /**
- * Framed MPEG-TS TCP Receiver for Wired USB (ADB tunnel) mirroring.
+ * Framed MPEG-TS TCP Receiver for Wired USB (USB Tethering RNDIS/NCM & ADB tunnel) mirroring.
  *
- * Strictly binds to loopback (127.0.0.1:[port]) so only local ADB port-forwarding tunnels
- * (`adb forward tcp:19001 tcp:19001`) can deliver media streams.
+ * Listens on [bindHost]:[port] (default `0.0.0.0:19001`) and enforces strict peer admission:
+ * only loopback (`127.0.0.1` via `adb forward tcp:19001 tcp:19001`) or an RTSP-authenticated
+ * USB Tethering peer (`expectedSenderIp`) connected via a USB RNDIS/NCM interface may stream.
  *
  * Frame format:
  *   [4-byte big-endian unsigned length (188..262144)] + [length bytes of raw MPEG-TS packets (0x47 sync)]
  */
 class TcpMediaReceiver(
     private val port: Int = DEFAULT_USB_TCP_PORT,
-    private val bindHost: String = "127.0.0.1",
+    private val bindHost: String = "0.0.0.0",
     private val onLog: (String) -> Unit = {}
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -43,6 +45,9 @@ class TcpMediaReceiver(
     @Volatile
     private var activeClient: Socket? = null
     private var receiveJob: Job? = null
+
+    @Volatile
+    var expectedSenderIp: String? = null
 
     var onDataPacket: ((data: ByteArray, offset: Int, length: Int) -> Unit)? = null
     var onClientConnected: (() -> Unit)? = null
@@ -54,6 +59,26 @@ class TcpMediaReceiver(
     companion object {
         const val MAX_FRAME_BYTES = 256 * 1024 // 256 KB bound per chunk
         const val MIN_FRAME_BYTES = 188
+
+        internal fun normalizeHostAddress(rawHost: String?): String {
+            if (rawHost.isNullOrBlank()) return ""
+            return rawHost.substringBefore("%").trim().lowercase()
+        }
+
+        internal fun isAllowedPeerAddress(
+            addr: InetAddress?,
+            expectedSenderIp: String?,
+            localAddr: InetAddress? = null
+        ): Boolean {
+            if (addr == null) return false
+            if (addr.isLoopbackAddress) return true
+            if (localAddr != null && !NetworkMonitor.isLocalUsbTetherAddress(localAddr)) {
+                return false
+            }
+            val expected = normalizeHostAddress(expectedSenderIp)
+            if (expected.isEmpty()) return false
+            return normalizeHostAddress(addr.hostAddress) == expected
+        }
     }
 
     @Synchronized
@@ -64,8 +89,7 @@ class TcpMediaReceiver(
         ) {
             return
         }
-        val previousJob = receiveJob
-        stop()
+        val previousJob = stopInternal(clearExpectedIp = false)
 
         receiveJob = scope.launch {
             try {
@@ -109,7 +133,7 @@ class TcpMediaReceiver(
                     bytesReceived = 0L,
                     bitrateMbps = 0.0
                 )
-                log("Wired USB TCP receiver listening on $bindHost:${ss.localPort} (waiting for ADB stream)")
+                log("Wired USB TCP receiver listening on $bindHost:${ss.localPort} (ADB loopback or USB RNDIS/NCM stream)")
 
                 val headerBuf = ByteArray(4)
                 val frameBuf = ByteArray(MAX_FRAME_BYTES)
@@ -119,6 +143,12 @@ class TcpMediaReceiver(
                         ss.accept()
                     } catch (_: Exception) {
                         break
+                    }
+
+                    if (!isAllowedPeerAddress(client.inetAddress, expectedSenderIp, client.localAddress)) {
+                        log("Rejected unauthorized USB TCP connection from ${client.inetAddress?.hostAddress} on ${client.localAddress?.hostAddress}")
+                        try { client.close() } catch (_: Exception) {}
+                        continue
                     }
 
                     activeClient = client
@@ -192,8 +222,10 @@ class TcpMediaReceiver(
                 }
             } finally {
                 try { ss?.close() } catch (_: Exception) {}
-                serverSocket = null
-                _stats.value = _stats.value.copy(isRunning = false, bitrateMbps = 0.0)
+                if (serverSocket === ss) {
+                    serverSocket = null
+                    _stats.value = _stats.value.copy(isRunning = false, bitrateMbps = 0.0)
+                }
                 log("Wired USB TCP receiver stopped")
             }
         }
@@ -210,14 +242,28 @@ class TcpMediaReceiver(
     }
 
     @Synchronized
-    fun stop() {
+    fun resetClient() {
         try { activeClient?.close() } catch (_: Exception) {}
         activeClient = null
+    }
+
+    private fun stopInternal(clearExpectedIp: Boolean): Job? {
+        if (clearExpectedIp) {
+            expectedSenderIp = null
+        }
+        resetClient()
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
-        receiveJob?.cancel()
+        val job = receiveJob
+        job?.cancel()
         receiveJob = null
         _stats.value = _stats.value.copy(isRunning = false, bitrateMbps = 0.0)
+        return job
+    }
+
+    @Synchronized
+    fun stop() {
+        stopInternal(clearExpectedIp = true)
     }
 
     fun release() {

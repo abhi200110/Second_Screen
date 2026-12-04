@@ -19,8 +19,8 @@ enum class MirrorConnectionMode(
         badge = "OFFLINE"
     ),
     WIRED_USB(
-        title = "Wired USB Mode (ADB)",
-        subtitle = "Ultra-low latency USB-C tunnel • Zero Wi-Fi • Up to 3K 60 FPS",
+        title = "Wired USB Mode (Tether / ADB)",
+        subtitle = "Zero Wi-Fi USB-C link via USB Tethering (No ADB) or ADB • Up to 3K 60 FPS",
         badge = "WIRED"
     )
 }

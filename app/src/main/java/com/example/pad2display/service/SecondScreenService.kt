@@ -123,6 +123,9 @@ class SecondScreenService : Service() {
     private val _renderFps = MutableStateFlow(60)
     val renderFps: StateFlow<Int> = _renderFps.asStateFlow()
 
+    private val _usbTetherIp = MutableStateFlow(NetworkMonitor.resolveUsbTetherIp())
+    val usbTetherIp: StateFlow<String?> = _usbTetherIp.asStateFlow()
+
     // Pass-through flows for UI consumption
     val rtspState: StateFlow<RtspEngineState>
         get() = rtspServer.serverState
@@ -163,6 +166,17 @@ class SecondScreenService : Service() {
 
     fun setAudioVolume(volume: Float) {
         audioPlayer.setVolume(volume)
+    }
+
+    fun refreshUsbTetherIp() {
+        val detected = NetworkMonitor.resolveUsbTetherIp()
+        if (detected != _usbTetherIp.value) {
+            _usbTetherIp.value = detected
+            addLog(
+                if (detected != null) "USB Tethering interface active: $detected"
+                else "USB Tethering interface inactive"
+            )
+        }
     }
 
     private var lastRenderSurface: Surface? = null
@@ -352,7 +366,7 @@ class SecondScreenService : Service() {
             onStreamStarted = { remoteIp, port ->
                 val isUsb = _connectionMode.value == MirrorConnectionMode.WIRED_USB
                 addLog(
-                    if (isUsb) ">>> Wired USB media pipeline triggered! Listening on loopback TCP/$DEFAULT_USB_TCP_PORT..."
+                    if (isUsb) ">>> Wired USB media pipeline triggered from $remoteIp! Listening on TCP/$DEFAULT_USB_TCP_PORT..."
                     else ">>> Media pipeline triggered from $remoteIp! Starting RTP receiver on port $port..."
                 )
                 reconnectJob?.cancel()
@@ -362,6 +376,10 @@ class SecondScreenService : Service() {
                 tsDemuxer.reset()
                 if (isUsb) {
                     rtpReceiver.stop()
+                    if (tcpMediaReceiver.expectedSenderIp != remoteIp) {
+                        tcpMediaReceiver.resetClient()
+                        tcpMediaReceiver.expectedSenderIp = remoteIp
+                    }
                     tcpMediaReceiver.start()
                 } else {
                     tcpMediaReceiver.stop()
@@ -422,6 +440,13 @@ class SecondScreenService : Service() {
                 val targetCodec = if (isHevc) com.example.pad2display.media.VideoCodecType.HEVC else com.example.pad2display.media.VideoCodecType.AVC
                 addLog("RTSP signaled video codec: ${targetCodec.displayName}")
                 videoDecoder.setCodecType(targetCodec)
+            }
+            onPeerSetupCompleted = { remoteIp ->
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB) {
+                    tcpMediaReceiver.resetClient()
+                    tcpMediaReceiver.expectedSenderIp = remoteIp
+                    addLog("Pre-authorized USB peer $remoteIp for TCP/$DEFAULT_USB_TCP_PORT media stream")
+                }
             }
         }
 
@@ -508,6 +533,9 @@ class SecondScreenService : Service() {
         serviceScope.launch {
             while (isActive) {
                 delay(2000)
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB) {
+                    refreshUsbTetherIp()
+                }
                 if (_connectionState.value == ConnectionState.STREAMING) {
                     val currentPackets = _activeStreamStats.value.packetsReceived
                     val currentBitrate = _activeStreamStats.value.bitrateMbps
@@ -614,8 +642,20 @@ class SecondScreenService : Service() {
      * Select active connection mode (MS-MICE Wi-Fi Router vs Direct P2P)
      */
     fun setConnectionMode(mode: MirrorConnectionMode) {
+        val modeChanged = _connectionMode.value != mode
         _connectionMode.value = mode
         addLog("Connection mode set to: ${mode.title}")
+        if (modeChanged &&
+            (_connectionState.value == ConnectionState.STREAMING ||
+                _connectionState.value == ConnectionState.NEGOTIATING ||
+                _connectionState.value == ConnectionState.CONNECTING)
+        ) {
+            disconnectSession()
+            return
+        }
+        if (modeChanged && mode == MirrorConnectionMode.WIRED_USB) {
+            rtspServer.closeActiveSession()
+        }
         if (_isDiscoverable.value) {
             restartActiveMode()
         } else {
@@ -666,7 +706,12 @@ class SecondScreenService : Service() {
                 rtspServer.start(DEFAULT_RTSP_PORT)
             }
             MirrorConnectionMode.WIRED_USB -> {
-                addLog("Starting Wired USB Mode (RTSP :7236 + MPEG-TS TCP :$DEFAULT_USB_TCP_PORT)...")
+                refreshUsbTetherIp()
+                val tetherIp = _usbTetherIp.value
+                addLog(
+                    if (tetherIp != null) "Starting Wired USB Mode (USB Tether $tetherIp & ADB loopback :7236 / :$DEFAULT_USB_TCP_PORT)..."
+                    else "Starting Wired USB Mode (RTSP :7236 + MPEG-TS TCP :$DEFAULT_USB_TCP_PORT)..."
+                )
                 _connectionState.value = ConnectionState.DISCOVERING
                 miceDiscovery.stopAdvertising()
                 miceServer.stop()

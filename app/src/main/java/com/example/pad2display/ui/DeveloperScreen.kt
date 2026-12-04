@@ -99,6 +99,7 @@ fun DeveloperScreen(
     reconnectAttempts: Int = 0,
     streamFps: Int = 60,
     isWfdBeaconActive: Boolean = false,
+    usbTetherIp: String? = null,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
     onClearLogs: () -> Unit = {},
@@ -414,7 +415,8 @@ fun DeveloperScreen(
                             when (connectionMode) {
                                 MirrorConnectionMode.INFRASTRUCTURE_MICE -> "Wi-Fi Router (MS-MICE)"
                                 MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
-                                MirrorConnectionMode.WIRED_USB -> "Wired USB (ADB)"
+                                MirrorConnectionMode.WIRED_USB ->
+                                    if (usbTetherIp != null) "Wired USB (Tether $usbTetherIp)" else "Wired USB (Tether / ADB)"
                             }
                         )
                         LovableReadout("Source Host", if (isStreaming) rtspState.remoteAddress else "None (Waiting for Cast)")
@@ -422,7 +424,9 @@ fun DeveloperScreen(
                         LovableReadout(
                             "WFD Sink Beacon",
                             when {
-                                connectionMode == MirrorConnectionMode.WIRED_USB -> "USB TUNNEL (:7236 / :19001)"
+                                connectionMode == MirrorConnectionMode.WIRED_USB ->
+                                    if (usbTetherIp != null) "USB RNDIS ($usbTetherIp :7236/:19001)"
+                                    else "USB LOOPBACK / RNDIS (:7236 / :19001)"
                                 connectionMode != MirrorConnectionMode.DIRECT_P2P -> "INFRASTRUCTURE"
                                 isWfdBeaconActive -> "ACTIVE (UID 2000 :7236)"
                                 else -> "INACTIVE (Shell Helper needed)"

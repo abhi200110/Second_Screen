@@ -657,5 +657,112 @@ class ProtocolTest {
             receiver.release()
         }
     }
+
+    @Test
+    fun testTcpMediaReceiverPeerAdmissionAndFastReconnect() {
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        val lanPeer = java.net.InetAddress.getByName("192.168.1.50")
+        val usbPeer = java.net.InetAddress.getByName("192.168.42.100")
+
+        assertTrue(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(loopback, null))
+        assertFalse(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(lanPeer, null))
+        assertFalse(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(lanPeer, "192.168.42.100"))
+        assertTrue(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(usbPeer, "192.168.42.100"))
+        assertEquals(
+            "fe80::1",
+            com.example.pad2display.media.TcpMediaReceiver.normalizeHostAddress("fe80::1%rndis0")
+        )
+
+        val port = ServerSocket(0).use { it.localPort }
+        val receiver = com.example.pad2display.media.TcpMediaReceiver(port = port, bindHost = "127.0.0.1")
+        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        receiver.onDataPacket = { _, _, len -> delivered.add(len) }
+
+        try {
+            receiver.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue(receiver.stats.value.isRunning)
+
+            // Silent half-open client 1 holds read loop until resetClient() unblocks accept()
+            java.net.Socket("127.0.0.1", port).use { silentClient ->
+                assertTrue(silentClient.isConnected)
+                Thread.sleep(100)
+                receiver.resetClient()
+                Thread.sleep(100)
+
+                java.net.Socket("127.0.0.1", port).use { activeClient ->
+                    val out = activeClient.getOutputStream()
+                    val chunk = ByteArray(188).apply { this[0] = 0x47.toByte() }
+                    out.write(byteArrayOf(0, 0, 0, 188.toByte()))
+                    out.write(chunk)
+                    out.flush()
+
+                    val rxDeadline = System.currentTimeMillis() + 2000
+                    while (delivered.isEmpty() && System.currentTimeMillis() < rxDeadline) {
+                        Thread.sleep(20)
+                    }
+                    assertEquals(1, delivered.size)
+                    assertEquals(188, delivered[0])
+                }
+            }
+        } finally {
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun testNetworkMonitorUsbTetherHelpers() {
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("rndis0"))
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("ncm0"))
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("usb0"))
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("usbp2p0"))
+
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("rmnet_usb0"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("tun0"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("tap0"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("veth0"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("wlan0"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("p2p0"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("dummy0"))
+
+        assertNull(com.example.pad2display.service.NetworkMonitor.findLocalAddressForDestination("127.0.0.1"))
+        assertNull(com.example.pad2display.service.NetworkMonitor.findLocalAddressForDestination("::1"))
+
+        val a = java.net.InetAddress.getByName("192.168.42.129") as java.net.Inet4Address
+        val b = java.net.InetAddress.getByName("192.168.42.10") as java.net.Inet4Address
+        val c = java.net.InetAddress.getByName("192.168.42.200") as java.net.Inet4Address
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isInSameIpv4Subnet(a, b, 24))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isInSameIpv4Subnet(b, c, 25))
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isLocalUsbTetherAddress(java.net.InetAddress.getByName("127.0.0.1")))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isLocalUsbTetherAddress(java.net.InetAddress.getByName("198.51.100.42")))
+    }
+
+    @Test
+    fun testRtspWiredUsbPeerGuardAndPresentationUrlScope() {
+        val server = RtspServer(context = null)
+        try {
+            assertTrue(server.isAllowedWiredUsbPeer(java.net.InetAddress.getByName("127.0.0.1")))
+            assertFalse(server.isAllowedWiredUsbPeer(java.net.InetAddress.getByName("198.51.100.42")))
+            assertFalse(server.isAllowedWiredUsbPeer(java.net.InetAddress.getByName("192.168.42.100"), java.net.InetAddress.getByName("198.51.100.1")))
+            assertFalse(server.isAllowedWiredUsbPeer(null))
+
+            assertFalse(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(
+                addr = java.net.InetAddress.getByName("192.168.42.100"),
+                expectedSenderIp = "192.168.42.100",
+                localAddr = java.net.InetAddress.getByName("198.51.100.1")
+            ))
+
+            assertTrue(server.isAllowedPresentationUrl("rtsp://127.0.0.1/wfd1.0/streamid=0", "127.0.0.1"))
+            assertTrue(server.isAllowedPresentationUrl("rtsp://192.168.42.100/wfd1.0/streamid=0", "192.168.42.100"))
+            assertFalse(server.isAllowedPresentationUrl("rtsp://127.0.0.1/wfd1.0/streamid=0", "192.168.42.100"))
+            assertFalse(server.isAllowedPresentationUrl("rtsp://localhost/wfd1.0/streamid=0", "192.168.1.50"))
+            assertFalse(server.isAllowedPresentationUrl("rtsp://evil.local/wfd1.0/streamid=0", "192.168.42.100"))
+        } finally {
+            server.release()
+        }
+    }
 }
 
