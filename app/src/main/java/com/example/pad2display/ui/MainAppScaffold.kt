@@ -64,6 +64,7 @@ fun MainAppScaffold(
     val resolutionPreference = service?.resolutionPreference?.collectAsState()?.value ?: ResolutionPreference.FHD_1080P
     val rtspState = service?.rtspState?.collectAsState()?.value ?: com.example.pad2display.rtsp.RtspEngineState()
     val rtpStats = service?.rtpStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
+    val tcpMediaStats = service?.tcpMediaStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
     val videoFormat = service?.videoFormat?.collectAsState()?.value
     val miceDiscoveryState = service?.miceDiscoveryState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceDiscoveryState()
     val miceServerState = service?.miceServerState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceServerState()
@@ -206,10 +207,13 @@ fun MainAppScaffold(
                             streamFps = streamFps,
                             streamResolution = videoFormat?.dimensionsLabel ?: resolutionPreference.title,
                             isDiscoverable = isDiscoverableSetting,
-                            isDiscoveryActive = isDiscoverableSetting && if (connectionMode == com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE) {
-                                miceDiscoveryState.isAdvertising && rtspState.isRunning
-                            } else {
-                                isP2pDiscoveryActive && rtspState.isRunning
+                            isDiscoveryActive = isDiscoverableSetting && when (connectionMode) {
+                                com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE ->
+                                    miceDiscoveryState.isAdvertising && rtspState.isRunning
+                                com.example.pad2display.service.MirrorConnectionMode.DIRECT_P2P ->
+                                    isP2pDiscoveryActive && rtspState.isRunning
+                                com.example.pad2display.service.MirrorConnectionMode.WIRED_USB ->
+                                    rtspState.isRunning && tcpMediaStats.isRunning
                             },
                             isWfdBeaconActive = isWfdBeaconActive,
                             onSelectMode = { mode -> service?.setConnectionMode(mode) },

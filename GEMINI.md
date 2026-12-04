@@ -849,3 +849,17 @@ sequenceDiagram
 - **Diagnostics KPI Redesign & JSON Export (`DeveloperScreen.kt`)**:
   - Added Session Health Summary banner, 4 top KPI metric cards (`Bitrate`, `Render FPS`, `RTP Packets`, `Data Ingest`), and an `Export JSON` action copying/sharing real session & telemetry JSON.
 
+
+### Wired USB Mirroring Over ADB (`feature/wired-usb-mirroring`)
+- **Loopback MPEG-TS TCP Receiver (`media/TcpMediaReceiver.kt`)**:
+  - Listens strictly on loopback `127.0.0.1:19001` (`DEFAULT_USB_TCP_PORT`), reads `[4B big-endian length (188..262144)][MPEG-TS bytes]`, and feeds packets straight into `TsDemuxer.processRtpPayload(...)`.
+  - Guards startup against concurrent `start()` races with `@Volatile` socket state, `receiveJob?.isActive` checks, and `previousJob?.join()` before rebinding.
+- **Service, RTSP & UI Integration (`MirrorConnectionMode.kt`, `RtspServer.kt`, `SecondScreenService.kt`, `HomeScreen.kt`, `DeveloperScreen.kt`, `MainAppScaffold.kt`)**:
+  - Added `MirrorConnectionMode.WIRED_USB` (`"Wired USB Mode (ADB)"`, badge `"WIRED"`).
+  - Updated `RtspServer` (`isWiredUsbMode`) to advertise `wfd_client_rtp_ports: RTP/AVP/TCP;unicast 19001 0 mode=play` and eliminated an `EADDRINUSE` bind race during rapid `onCreate`/`onStartCommand`/mode switches via `previousJob?.join()` and active-port checks.
+  - Updated `SecondScreenService` with unified `_activeStreamStats`, Wi-Fi disconnect immunity (`networkMonitor.onNetworkLost` ignored in `WIRED_USB`), and notification/watchdog/UI telemetry for TCP `:19001`.
+- **Windows `.NET 10` USB Companion Sender (`tools/usb-sender/`)**:
+  - Created zero-NuGet `SecondScreenUsbSender.csproj` (`net10.0-windows`) with `AdbBridge.cs` (`forward tcp:7236`, `forward tcp:19001`, `reverse tcp:50000`), `MfH264Encoder.cs` (`CLSID_CMSH264EncoderMFT` NV12 low-latency encoder + secure-desktop `Win32Exception` fallback), `MpegTsMuxer.cs` (PAT/PMT/`0x1011` PES + 4B USB TCP framing), `UibcInputServer.cs` (reverse HIDC MultiTouch & Mouse -> Win32 `SendInput`), `Program.cs`, and [`tools/usb-sender/README.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/README.md).
+- **Testing & Hardware Verification (`OnePlus Pad 2 / 4a0a11c1`)**:
+  - Added `ProtocolTest` regression coverage for `MirrorConnectionMode.WIRED_USB` and `TcpMediaReceiver` loopback framing & bounds validation.
+  - Verified live 12-second `1920x1080 @ 30 FPS` USB stream on physical OnePlus Pad 2 (`4a0a11c1`): `RtspServer` + `TcpMediaReceiver` bound cleanly (`:7236`, `:19001`), Qualcomm `c2.qti.avc.decoder` decoded/rendered live `1920x1088` frames (`discardFps=0`), and 15 injected UIBC touch/swipe events arrived cleanly over `adb reverse tcp:50000`.

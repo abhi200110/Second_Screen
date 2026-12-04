@@ -149,7 +149,7 @@ class ProtocolTest {
     @Test
     fun testMirrorConnectionModes() {
         val modes = com.example.pad2display.service.MirrorConnectionMode.entries
-        assertEquals(2, modes.size)
+        assertEquals(3, modes.size)
 
         val mice = com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE
         assertTrue("MICE mode title must contain MS-MICE", mice.title.contains("MS-MICE"))
@@ -158,6 +158,10 @@ class ProtocolTest {
         val p2p = com.example.pad2display.service.MirrorConnectionMode.DIRECT_P2P
         assertTrue("P2P mode title must contain Wi-Fi Direct", p2p.title.contains("Wi-Fi Direct"))
         assertEquals("OFFLINE", p2p.badge)
+
+        val usb = com.example.pad2display.service.MirrorConnectionMode.WIRED_USB
+        assertTrue("USB mode title must contain USB", usb.title.contains("USB"))
+        assertEquals("WIRED", usb.badge)
     }
 
     @Test
@@ -603,6 +607,54 @@ class ProtocolTest {
         } finally {
             client.release()
             try { mockSource.close() } catch (_: Exception) {}
+        }
+    }
+
+    @Test
+    fun testTcpMediaReceiverLoopbackFramingAndValidation() {
+        val port = ServerSocket(0).use { it.localPort }
+        val receiver = com.example.pad2display.media.TcpMediaReceiver(port = port, bindHost = "127.0.0.1")
+        val deliveredLengths = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        receiver.onDataPacket = { data, offset, len ->
+            if (len >= 1 && data[offset] == 0x47.toByte()) {
+                deliveredLengths.add(len)
+            }
+        }
+
+        try {
+            receiver.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("TcpMediaReceiver must start on loopback", receiver.stats.value.isRunning)
+
+            java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.tcpNoDelay = true
+                val out = sock.getOutputStream()
+                val tsChunk = ByteArray(188 * 2).apply {
+                    this[0] = 0x47.toByte()
+                    this[188] = 0x47.toByte()
+                }
+                val len = tsChunk.size
+                out.write(byteArrayOf(
+                    ((len ushr 24) and 0xFF).toByte(),
+                    ((len ushr 16) and 0xFF).toByte(),
+                    ((len ushr 8) and 0xFF).toByte(),
+                    (len and 0xFF).toByte()
+                ))
+                out.write(tsChunk)
+                out.flush()
+
+                val rxDeadline = System.currentTimeMillis() + 2000
+                while (deliveredLengths.isEmpty() && System.currentTimeMillis() < rxDeadline) {
+                    Thread.sleep(20)
+                }
+                assertEquals(1, deliveredLengths.size)
+                assertEquals(376, deliveredLengths[0])
+            }
+        } finally {
+            receiver.release()
         }
     }
 }

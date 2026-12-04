@@ -64,6 +64,9 @@ class RtspServer(
     var resolutionPreference: com.example.pad2display.media.ResolutionPreference =
         com.example.pad2display.media.ResolutionPreference.FHD_1080P
 
+    @Volatile
+    var isWiredUsbMode: Boolean = false
+
     private val sinkCSeq = AtomicInteger(1)
     @Volatile
     private var currentPresentationUrl = ""
@@ -177,33 +180,47 @@ class RtspServer(
      */
     @Synchronized
     fun start(port: Int = defaultPort) {
-        if (serverSocket != null && serverSocket?.isBound == true && serverSocket?.isClosed == false) {
-            log("RTSP Server already listening on 0.0.0.0:${serverSocket?.localPort}")
+        val currentSs = serverSocket
+        if ((currentSs != null && currentSs.isBound && !currentSs.isClosed && currentSs.localPort == port) ||
+            (serverJob?.isActive == true && (currentSs == null || currentSs.localPort == port))
+        ) {
+            log("RTSP Server already active on 0.0.0.0:$port")
             return
         }
 
-        serverJob?.cancel()
+        val previousJob = serverJob
+        previousJob?.cancel()
         try {
             serverSocket?.close()
         } catch (_: Exception) {}
         serverSocket = null
 
         serverJob = scope.launch {
+            try {
+                previousJob?.join()
+            } catch (_: Exception) {}
             var ss: ServerSocket? = null
             try {
                 // Retry bind with backoff in case port was recently released (eliminates EADDRINUSE race)
                 var bindSuccess = false
                 var lastBindEx: Exception? = null
                 for (attempt in 1..5) {
+                    if (!isActive) break
+                    var candidate: ServerSocket? = null
                     try {
-                        val candidate = ServerSocket()
+                        candidate = ServerSocket()
                         candidate.reuseAddress = true
                         candidate.bind(InetSocketAddress("0.0.0.0", port))
+                        if (!isActive) {
+                            candidate.close()
+                            break
+                        }
                         ss = candidate
                         serverSocket = ss
                         bindSuccess = true
                         break
                     } catch (e: Exception) {
+                        try { candidate?.close() } catch (_: Exception) {}
                         lastBindEx = e
                         delay(250)
                     }
@@ -890,8 +907,12 @@ class RtspServer(
             // Video formats based on active ResolutionPreference (3K Native, 1080p, 1200p, 720p, or Auto)
             append(resolutionPreference.wfdVideoFormats)
             append("wfd_audio_codecs: LPCM 00000003 00, AAC 00000007 00\r\n")
-            // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
-            append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
+            if (isWiredUsbMode) {
+                append("wfd_client_rtp_ports: RTP/AVP/TCP;unicast ${com.example.pad2display.media.DEFAULT_USB_TCP_PORT} 0 mode=play\r\n")
+            } else {
+                // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
+                append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
+            }
             append("wfd_content_protection: none\r\n")
             append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n")
             append("wfd_connector_type: 05\r\n")

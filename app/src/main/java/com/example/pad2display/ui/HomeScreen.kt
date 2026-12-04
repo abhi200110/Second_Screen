@@ -175,7 +175,11 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "WLAN · 5 GHz (MS-MICE)" else "Direct 802.11 P2P",
+                        text = when (connectionMode) {
+                            MirrorConnectionMode.INFRASTRUCTURE_MICE -> "WLAN · 5 GHz (MS-MICE)"
+                            MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
+                            MirrorConnectionMode.WIRED_USB -> "USB-C ADB Tunnel"
+                        },
                         color = LovableTheme.colors.muted,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
@@ -398,8 +402,9 @@ fun HomeScreen(
                             }
                             Text(
                                 text = when {
-                                    isStreaming -> "Active Wireless Display Stream"
+                                    isStreaming -> "Active Display Stream"
                                     !isDiscoverable -> "Receiver hidden • Toggle Discoverable ON to cast"
+                                    connectionMode == MirrorConnectionMode.WIRED_USB -> "Listening over USB (RTSP :7236 • TS/TCP :19001)"
                                     else -> "Listening for Windows Win + K casting"
                                 },
                                 color = LovableTheme.colors.muted,
@@ -414,12 +419,17 @@ fun HomeScreen(
                     LovableSegmentedControl(
                         options = listOf(
                             MirrorConnectionMode.INFRASTRUCTURE_MICE,
-                            MirrorConnectionMode.DIRECT_P2P
+                            MirrorConnectionMode.DIRECT_P2P,
+                            MirrorConnectionMode.WIRED_USB
                         ),
                         selectedOption = connectionMode,
                         onOptionSelected = onSelectMode,
                         labelProvider = { mode ->
-                            if (mode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "Wi-Fi Router (MICE)" else "Direct P2P"
+                            when (mode) {
+                                MirrorConnectionMode.INFRASTRUCTURE_MICE -> "Wi-Fi Router"
+                                MirrorConnectionMode.DIRECT_P2P -> "Direct P2P"
+                                MirrorConnectionMode.WIRED_USB -> "Wired USB"
+                            }
                         }
                     )
 
@@ -512,6 +522,8 @@ fun HomeScreen(
 
                     val hintText = when {
                         !isDiscoverable -> "All discovery & stream ports closed until toggled ON"
+                        connectionMode == MirrorConnectionMode.WIRED_USB ->
+                            "ADB USB Tunnel ready (:7236 / :19001) • Start Windows USB Sender"
                         connectionMode == MirrorConnectionMode.DIRECT_P2P -> {
                             if (isWfdBeaconActive) {
                                 "P2P WFD beacon active (:7236) • Ready for Win + K"
@@ -688,7 +700,11 @@ fun HomeScreen(
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "$streamResolution @ $streamFps FPS · ${if (connectionMode == MirrorConnectionMode.INFRASTRUCTURE_MICE) "Wi-Fi Router (MICE :7250)" else "Direct P2P (:7236)"}",
+                                text = when (connectionMode) {
+                                    MirrorConnectionMode.INFRASTRUCTURE_MICE -> "$streamResolution @ $streamFps FPS · Wi-Fi Router (MICE :7250)"
+                                    MirrorConnectionMode.DIRECT_P2P -> "$streamResolution @ $streamFps FPS · Direct P2P (:7236)"
+                                    MirrorConnectionMode.WIRED_USB -> "$streamResolution @ $streamFps FPS · Wired USB (:19001)"
+                                },
                                 color = LovableTheme.colors.muted,
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace
@@ -719,20 +735,20 @@ fun HomeScreen(
                 ) {
                     ConnectionStepPill(
                         stepNumber = "1",
-                        title = "Win + K",
-                        description = "Press Windows + K on your PC to open Cast",
+                        title = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Plug USB-C" else "Win + K",
+                        description = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Connect cable with USB Debugging enabled" else "Press Windows + K on your PC to open Cast",
                         modifier = Modifier.weight(1f)
                     )
                     ConnectionStepPill(
                         stepNumber = "2",
-                        title = "Select OnePlus Pad 2",
-                        description = "Click this tablet in the wireless display list",
+                        title = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Run USB Sender" else "Select OnePlus Pad 2",
+                        description = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Launch SecondScreen USB Sender on Windows" else "Click this tablet in the wireless display list",
                         modifier = Modifier.weight(1f)
                     )
                     ConnectionStepPill(
                         stepNumber = "3",
-                        title = "Enable Input",
-                        description = "Tick 'Allow mouse, keyboard, touch, and pen'",
+                        title = if (connectionMode == MirrorConnectionMode.WIRED_USB) "3K + Touch" else "Enable Input",
+                        description = if (connectionMode == MirrorConnectionMode.WIRED_USB) "Low-latency video + reverse touch over USB" else "Tick 'Allow mouse, keyboard, touch, and pen'",
                         modifier = Modifier.weight(1f)
                     )
                 }
