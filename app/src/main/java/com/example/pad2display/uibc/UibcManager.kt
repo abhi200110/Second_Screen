@@ -208,16 +208,20 @@ class UibcManager(
                     // Immediately transmit Windows Touchscreen and Pen Digitizer HID Report Descriptors over HIDC (Usage = 0x01)
                     // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
                     try {
-                        // Immediately transmit Windows Touchscreen HID Report Descriptor over HIDC (Usage = 0x01)
-                        // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
                         val touchDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
                             inputPath = HidInputPath.USB.value,
                             hidType = HidType.MULTI_TOUCH.value,
                             descriptor = UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR
                         )
                         outStream.write(touchDescPacket)
+                        val penDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                            inputPath = HidInputPath.USB.value,
+                            hidType = HidType.SINGLE_TOUCH.value,
+                            descriptor = UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR
+                        )
+                        outStream.write(penDescPacket)
                         outStream.flush()
-                        log(">>> Dispatched HIDC Touchscreen Report Descriptor (${UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size} bytes, Usage=0x01, Type=MultiTouch) to Windows VHF!")
+                        log(">>> Dispatched HIDC Touchscreen & Pen Report Descriptors to Windows VHF!")
                     } catch (e: Exception) {
                         log("Notice: Error sending HID descriptor: ${e.message}")
                     }
@@ -264,12 +268,14 @@ class UibcManager(
             } catch (e: Exception) {
                 log("UIBC channel error: ${e.message}")
             } finally {
-                _isUibcConnected.value = false
-                updateState()
                 try {
                     connectedSocket.close()
                 } catch (_: Exception) {}
-                activeSocket = null
+                if (activeSocket === connectedSocket) {
+                    activeSocket = null
+                    _isUibcConnected.value = false
+                    updateState()
+                }
                 log("UIBC TCP channel closed")
             }
         }
@@ -451,17 +457,12 @@ class UibcManager(
             sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, ptr)
             delay(20)
 
-            // 1. HIDC Mouse Right Click Down (Button 2 = 0x02)
+            // HIDC Mouse Right Click Down/Up (Button 2 = 0x02)
             val rightDown = UibcProtocol.buildHidcMouseReportPacket(buttons = 0x02, dx = 0, dy = 0)
             eventChannel.trySend(rightDown)
             delay(40)
             val rightUp = UibcProtocol.buildHidcMouseReportPacket(buttons = 0x00, dx = 0, dy = 0)
             eventChannel.trySend(rightUp)
-
-            // 2. Windows VK_APPS / USB HID Application Menu key (0x5D / 0x65)
-            sendKeyEvent(0x5D, isDown = true)
-            delay(40)
-            sendKeyEvent(0x5D, isDown = false)
 
             _lastEventInfo.value = "RIGHT_CLICK ($x, $y)"
             updateState()

@@ -13,12 +13,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -33,7 +36,8 @@ data class AdtsHeader(
     val profile: Int,              // 1 = AAC Main, 2 = AAC LC (Low Complexity)
     val sampleRate: Int,           // Sampling rate in Hz (e.g. 48000, 44100)
     val channelCount: Int,         // Number of channels (1 = Mono, 2 = Stereo)
-    val frameLength: Int           // Total frame length in bytes including 7/9-byte header
+    val frameLength: Int,          // Total frame length in bytes including 7/9-byte header
+    val protectionAbsent: Boolean = true // True -> 7-byte header; false -> 9-byte header (2B CRC)
 ) {
     companion object {
         val SAMPLE_RATES = intArrayOf(
@@ -75,9 +79,11 @@ data class AdtsHeader(
             }
 
             val frameLength = ((b3 and 0x03) shl 11) or (b4 shl 3) or ((b5 and 0xE0) ushr 5)
-            if (frameLength < 7 || frameLength > 8192) return null
+            val protectionAbsent = (b1 and 0x01) != 0
+            val headerLen = if (protectionAbsent) 7 else 9
+            if (frameLength < headerLen || frameLength > 8192) return null
 
-            return AdtsHeader(profile, sampleRate, channelCount, frameLength)
+            return AdtsHeader(profile, sampleRate, channelCount, frameLength, protectionAbsent)
         }
 
         /**
@@ -120,7 +126,13 @@ class AudioPlayer(
     @Volatile
     private var currentChannelCount = 2
     @Volatile
+    private var activeTrackSampleRate = 0
+    @Volatile
+    private var activeTrackChannelCount = 0
+    @Volatile
     private var isCodecConfigured = false
+    private val lifecycleLock = Any()
+    private val mediaLock = Any()
 
     private val packetCount = AtomicLong(0L)
     private var lpcmSwapBuffer = ByteArray(8192)
@@ -158,7 +170,6 @@ class AudioPlayer(
     /**
      * Start the audio player engine.
      */
-    @Synchronized
     fun start() {
         stop()
         log("Starting Audio Player engine (default 48000 Hz Stereo)...")
@@ -169,29 +180,47 @@ class AudioPlayer(
     /**
      * Stop and flush current audio playback.
      */
-    @Synchronized
     fun stop() {
-        inputJob?.cancel()
-        inputJob = null
-        outputJob?.cancel()
-        outputJob = null
+        val prevIn: Job?
+        val prevOut: Job?
+        synchronized(lifecycleLock) {
+            isCodecConfigured = false
+            prevIn = inputJob
+            prevOut = outputJob
+            inputJob = null
+            outputJob = null
+            inputQueue.clear()
+        }
 
-        inputQueue.clear()
+        // Wait outside mediaLock/lifecycleLock for worker coroutines to unwind before releasing native handles
+        if (prevIn != null || prevOut != null) {
+            try {
+                runBlocking {
+                    withTimeoutOrNull(400) {
+                        prevIn?.cancelAndJoin()
+                        prevOut?.cancelAndJoin()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
 
-        try {
-            audioCodec?.stop()
-            audioCodec?.release()
-        } catch (_: Exception) {}
-        audioCodec = null
-        isCodecConfigured = false
+        synchronized(mediaLock) {
+            try {
+                audioCodec?.stop()
+                audioCodec?.release()
+            } catch (_: Exception) {}
+            audioCodec = null
 
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (_: Exception) {}
-        audioTrack = null
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.stop()
+                audioTrack?.release()
+            } catch (_: Exception) {}
+            audioTrack = null
+            activeTrackSampleRate = 0
+            activeTrackChannelCount = 0
+        }
 
         _audioCodecInfo.value = "Inactive"
         log("Audio Player engine stopped")
@@ -317,20 +346,40 @@ class AudioPlayer(
     }
 
     private fun processAacFrame(unit: AudioAccessUnit) {
-        val header = AdtsHeader.parse(unit.data, 0, unit.length)
-        if (header != null) {
-            if (audioCodec == null || header.sampleRate != currentSampleRate || header.channelCount != currentChannelCount) {
-                log("Discovered AAC audio stream: ${header.sampleRate} Hz, ${header.channelCount} ch, profile ${header.profile}")
-                currentSampleRate = header.sampleRate
-                currentChannelCount = header.channelCount
-                _audioCodecInfo.value = "AAC ${header.sampleRate}Hz ${if (header.channelCount == 1) "Mono" else "Stereo"}"
-                initAacCodec(header.sampleRate, header.channelCount)
-                initAudioTrack(header.sampleRate, header.channelCount)
+        var pos = 0
+        while (pos + 7 <= unit.length) {
+            val header = AdtsHeader.parse(unit.data, pos, unit.length - pos)
+            if (header != null) {
+                if (audioCodec == null || header.sampleRate != currentSampleRate || header.channelCount != currentChannelCount) {
+                    log("Discovered AAC audio stream: ${header.sampleRate} Hz, ${header.channelCount} ch, profile ${header.profile}")
+                    currentSampleRate = header.sampleRate
+                    currentChannelCount = header.channelCount
+                    _audioCodecInfo.value = "AAC ${header.sampleRate}Hz ${if (header.channelCount == 1) "Mono" else "Stereo"}"
+                    initAacCodec(header.sampleRate, header.channelCount)
+                    initAudioTrack(header.sampleRate, header.channelCount)
+                }
+
+                val adtsHeaderBytes = if (header.protectionAbsent) 7 else 9
+                val frameEnd = (pos + header.frameLength).coerceAtMost(unit.length)
+                val rawOffset = pos + adtsHeaderBytes
+                val rawLen = frameEnd - rawOffset
+                if (rawLen > 0) {
+                    submitRawAacToCodec(unit.data, rawOffset, rawLen, unit.ptsUs)
+                }
+                pos = frameEnd
+            } else {
+                // No ADTS header at offset 0: feed raw ES bytes if codec is already configured
+                if (pos == 0) {
+                    submitRawAacToCodec(unit.data, 0, unit.length, unit.ptsUs)
+                }
+                break
             }
         }
+    }
 
+    private fun submitRawAacToCodec(data: ByteArray, offset: Int, length: Int, ptsUs: Long) {
         val codec = audioCodec ?: return
-        if (!isCodecConfigured) return
+        if (!isCodecConfigured || length <= 0) return
 
         try {
             val inIndex = codec.dequeueInputBuffer(10000)
@@ -338,115 +387,137 @@ class AudioPlayer(
                 val inBuf = codec.getInputBuffer(inIndex)
                 if (inBuf != null) {
                     inBuf.clear()
-                    val toCopy = unit.length.coerceAtMost(inBuf.capacity())
-                    inBuf.put(unit.data, 0, toCopy)
-                    codec.queueInputBuffer(inIndex, 0, toCopy, unit.ptsUs, 0)
+                    val toCopy = length.coerceAtMost(inBuf.capacity())
+                    inBuf.put(data, offset, toCopy)
+                    codec.queueInputBuffer(inIndex, 0, toCopy, ptsUs, 0)
                 }
             }
         } catch (_: Exception) {}
     }
 
     private fun processLpcmFrame(unit: AudioAccessUnit) {
-        if (_audioCodecInfo.value != "LPCM 48kHz Stereo") {
-            _audioCodecInfo.value = "LPCM 48kHz Stereo"
-            log("Discovered LPCM audio stream: 48000 Hz Stereo")
-            initAudioTrack(48000, 2)
+        // WFD Spec v1.1 Section 5.2.2.1: LPCM private stream (0xBD) begins with a 4-byte sub-header
+        val payloadOffset = if (unit.length > 4 && (unit.data[0].toInt() and 0xFF) == 0xA0) 4 else if (unit.length > 4) 4 else 0
+        val sampleRate = if (payloadOffset == 4) {
+            val freqBits = (unit.data[2].toInt() ushr 3) and 0x07
+            if (freqBits == 1) 44100 else 48000
+        } else {
+            48000
+        }
+
+        val infoLabel = "LPCM ${if (sampleRate == 44100) "44.1kHz" else "48kHz"} Stereo"
+        if (_audioCodecInfo.value != infoLabel || audioTrack == null) {
+            _audioCodecInfo.value = infoLabel
+            log("Discovered LPCM audio stream: $sampleRate Hz Stereo")
+            initAudioTrack(sampleRate, 2)
         }
 
         val track = audioTrack ?: return
-
-        // Wi-Fi Display LPCM is 16-bit signed Big-Endian stereo.
-        // Android AudioTrack expects 16-bit Little-Endian, so swap byte pairs:
-        val limit = (unit.length / 2) * 2
-        if (limit <= 0) return
-        if (lpcmSwapBuffer.size < limit) {
-            lpcmSwapBuffer = ByteArray(limit)
+        val pcmLen = ((unit.length - payloadOffset) / 2) * 2
+        if (pcmLen <= 0) return
+        if (lpcmSwapBuffer.size < pcmLen) {
+            lpcmSwapBuffer = ByteArray(pcmLen)
         }
         val leData = lpcmSwapBuffer
-        for (i in 0 until limit step 2) {
-            leData[i] = unit.data[i + 1]
-            leData[i + 1] = unit.data[i]
+        var outIdx = 0
+        while (outIdx < pcmLen) {
+            val srcIdx = payloadOffset + outIdx
+            leData[outIdx] = unit.data[srcIdx + 1]
+            leData[outIdx + 1] = unit.data[srcIdx]
+            outIdx += 2
         }
-        track.write(leData, 0, limit, AudioTrack.WRITE_BLOCKING)
+        track.write(leData, 0, pcmLen, AudioTrack.WRITE_BLOCKING)
     }
 
-    @Synchronized
     private fun initAacCodec(sampleRate: Int, channelCount: Int) {
-        try {
-            audioCodec?.stop()
-            audioCodec?.release()
-        } catch (_: Exception) {}
-
-        try {
-            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount)
-            format.setInteger(MediaFormat.KEY_AAC_PROFILE, 2) // AAC-LC
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            }
-            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
-
-            val csd0 = AdtsHeader.buildAudioSpecificConfig(2, sampleRate, channelCount)
-            format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
-
-            val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            codec.configure(format, null, null, 0)
-            codec.start()
-
-            audioCodec = codec
-            isCodecConfigured = true
-            log("Hardware AAC Audio Decoder started (${codec.name}) for ${sampleRate}Hz $channelCount ch")
-        } catch (e: Exception) {
-            log("Error initializing AAC MediaCodec: ${e.message}")
+        synchronized(mediaLock) {
             isCodecConfigured = false
+            try {
+                audioCodec?.stop()
+                audioCodec?.release()
+            } catch (_: Exception) {}
+            audioCodec = null
+
+            try {
+                val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount)
+                format.setInteger(MediaFormat.KEY_AAC_PROFILE, 2) // AAC-LC
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
+
+                val csd0 = AdtsHeader.buildAudioSpecificConfig(2, sampleRate, channelCount)
+                format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
+
+                val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                codec.configure(format, null, null, 0)
+                codec.start()
+
+                audioCodec = codec
+                isCodecConfigured = true
+                log("Hardware AAC Audio Decoder started (${codec.name}) for ${sampleRate}Hz $channelCount ch")
+            } catch (e: Exception) {
+                log("Error initializing AAC MediaCodec: ${e.message}")
+                isCodecConfigured = false
+            }
         }
     }
 
-    @Synchronized
     private fun initAudioTrack(sampleRate: Int, channelCount: Int) {
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (_: Exception) {}
-
-        try {
-            val channelMask = if (channelCount == 1) {
-                AudioFormat.CHANNEL_OUT_MONO
-            } else {
-                AudioFormat.CHANNEL_OUT_STEREO
+        synchronized(mediaLock) {
+            if (audioTrack != null && activeTrackSampleRate == sampleRate && activeTrackChannelCount == channelCount) {
+                return
             }
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.stop()
+                audioTrack?.release()
+            } catch (_: Exception) {}
+            audioTrack = null
+            activeTrackSampleRate = 0
+            activeTrackChannelCount = 0
 
-            val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
-            val bufferSize = (minBuf * 4).coerceAtLeast(8192)
+            try {
+                val channelMask = if (channelCount == 1) {
+                    AudioFormat.CHANNEL_OUT_MONO
+                } else {
+                    AudioFormat.CHANNEL_OUT_STEREO
+                }
 
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(channelMask)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufferSize)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                .build()
+                val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+                val bufferSize = (minBuf * 4).coerceAtLeast(8192)
 
-            val initialVol = if (_isMuted.value) 0.0f else _volume.value
-            track.setVolume(initialVol)
-            track.play()
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(channelMask)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferSize)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                    .build()
 
-            audioTrack = track
-            log("Low-latency AudioTrack initialized (buffer: $bufferSize B, sampleRate: $sampleRate Hz, channels: $channelCount)")
-        } catch (e: Exception) {
-            log("Error initializing AudioTrack: ${e.message}")
+                val initialVol = if (_isMuted.value) 0.0f else _volume.value
+                track.setVolume(initialVol)
+                track.play()
+
+                audioTrack = track
+                activeTrackSampleRate = sampleRate
+                activeTrackChannelCount = channelCount
+                log("Low-latency AudioTrack initialized (buffer: $bufferSize B, sampleRate: $sampleRate Hz, channels: $channelCount)")
+            } catch (e: Exception) {
+                log("Error initializing AudioTrack: ${e.message}")
+            }
         }
     }
 }

@@ -11,11 +11,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
@@ -328,27 +331,7 @@ class VideoDecoder(
      * Extracts VPS/SPS/PPS, caches keyframes, and submits asynchronously to input queue.
      */
     fun decodeAccessUnit(data: ByteArray, length: Int, ptsUs: Long) {
-        var isHevc = _activeCodecType.value == VideoCodecType.HEVC
-
-        // Auto-detect codec mismatch from stream NAL headers if needed:
-        if (!isHevc) {
-            // Check if incoming NAL is HEVC VPS (type 32)
-            val firstNalTypeHevc = peekFirstNalType(data, length, isHevc = true)
-            if (firstNalTypeHevc == 32 || firstNalTypeHevc == 33) {
-                log("Auto-detected HEVC parameter set in incoming stream! Switching decoder to HEVC...")
-                setCodecType(VideoCodecType.HEVC)
-                isHevc = true
-            }
-        } else {
-            // Check if incoming NAL is AVC SPS (type 7)
-            val firstNalTypeAvc = peekFirstNalType(data, length, isHevc = false)
-            if (firstNalTypeAvc == 7) {
-                log("Auto-detected AVC SPS in incoming stream! Switching decoder to AVC...")
-                setCodecType(VideoCodecType.AVC)
-                isHevc = false
-            }
-        }
-
+        val isHevc = _activeCodecType.value == VideoCodecType.HEVC
         val nals = extractNalUnits(data, length, isHevc)
         var hasKeyframe = false
 
@@ -410,28 +393,49 @@ class VideoDecoder(
             if (reconfigureWithCsdIfNeeded()) {
                 return
             }
+            // Drop stale delta backlog when a fresh IDR keyframe arrives
+            while (inputQueue.size >= 45) {
+                inputQueue.poll()
+            }
         }
 
         // Bound queue to prevent memory growth or latency spikes during network bursts
         if (inputQueue.size >= 45 && !hasKeyframe) {
-            // Drop oldest non-keyframe if queue is backing up
+            onRequestKeyframe?.invoke()
             return
         }
 
-        inputQueue.offer(AccessUnit(data.copyOf(length), length, ptsUs, hasKeyframe))
+        val payload = if (length == data.size) data else data.copyOf(length)
+        inputQueue.offer(AccessUnit(payload, length, ptsUs, hasKeyframe))
     }
 
-    @Synchronized
     fun releaseCodec() {
-        val prevCodec = codec
-        isConfigured = false
-        configuredWithCsd = false
-        codec = null
-        inputJob?.cancel()
-        inputJob = null
-        outputJob?.cancel()
-        outputJob = null
-        inputQueue.clear()
+        val prevCodec: MediaCodec?
+        val prevIn: Job?
+        val prevOut: Job?
+        synchronized(this) {
+            prevCodec = codec
+            prevIn = inputJob
+            prevOut = outputJob
+            isConfigured = false
+            configuredWithCsd = false
+            codec = null
+            inputJob = null
+            outputJob = null
+            inputQueue.clear()
+        }
+
+        // Join workers outside the lock before stopping/releasing MediaCodec so workers never race with native teardown
+        if (prevIn != null || prevOut != null) {
+            try {
+                runBlocking {
+                    withTimeoutOrNull(500) {
+                        prevIn?.cancelAndJoin()
+                        prevOut?.cancelAndJoin()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
 
         if (prevCodec != null) {
             try {
@@ -511,26 +515,6 @@ class VideoDecoder(
             list.add(NalUnitInfo(lastType, lastStart, length - lastStart))
         }
         return list
-    }
-
-    private fun peekFirstNalType(data: ByteArray, length: Int, isHevc: Boolean): Int {
-        var i = 0
-        while (i <= length - 4) {
-            if (data[i] == 0.toByte() && data[i + 1] == 0.toByte()) {
-                var startCodeLen = 0
-                if (data[i + 2] == 1.toByte()) {
-                    startCodeLen = 3
-                } else if (data[i + 2] == 0.toByte() && i <= length - 5 && data[i + 3] == 1.toByte()) {
-                    startCodeLen = 4
-                }
-                if (startCodeLen > 0 && (i + startCodeLen < length)) {
-                    val headerByte = data[i + startCodeLen].toInt()
-                    return if (isHevc) (headerByte ushr 1) and 0x3F else headerByte and 0x1F
-                }
-            }
-            i++
-        }
-        return -1
     }
 
     fun buildHevcCsd0(vps: ByteArray?, sps: ByteArray, pps: ByteArray): ByteArray {

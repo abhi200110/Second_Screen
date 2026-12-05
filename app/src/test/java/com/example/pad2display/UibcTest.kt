@@ -503,4 +503,20 @@ class UibcTest {
         assertEquals("Reserved must be 0", 0, reserved)
         assertEquals("Keycode must be 0x65", 0x65, key)
     }
+
+    @Test
+    fun testFillCropCoordinateTransform() {
+        // 16:9 video in a 7:5 container (Pad 2 3000x2120) under FILL_CROP
+        val (centerX, centerY) = UibcCoordinateTransformer.transform(
+            touchX = 1500f,
+            touchY = 1060f,
+            viewWidth = 3000,
+            viewHeight = 2120,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            scaleMode = DisplayScaleMode.FILL_CROP
+        )
+        assertEquals(960, centerX)
+        assertEquals(540, centerY)
+    }
 }

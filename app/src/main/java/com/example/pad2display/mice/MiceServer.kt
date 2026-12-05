@@ -71,7 +71,7 @@ class MiceServer(
 
     @Synchronized
     fun start() {
-        if (_serverState.value.isRunning) {
+        if ((serverJob?.isActive == true && serverSocket?.isClosed == false) || _serverState.value.isRunning) {
             return
         }
 
@@ -118,12 +118,14 @@ class MiceServer(
                 try {
                     ss?.close()
                 } catch (_: Exception) {}
-                serverSocket = null
-                _serverState.value = _serverState.value.copy(
-                    isRunning = false,
-                    connectedClientCount = 0
-                )
-                log("MS-MICE Server stopped")
+                if (serverSocket === ss) {
+                    serverSocket = null
+                    _serverState.value = _serverState.value.copy(
+                        isRunning = false,
+                        connectedClientCount = 0
+                    )
+                    log("MS-MICE Server stopped")
+                }
             }
         }
     }
@@ -163,6 +165,10 @@ class MiceServer(
 
                 if (size !in 4..8192) {
                     log("Invalid or oversized MICE message size: $size (allowed 4..8192)")
+                    break
+                }
+                if (version != 0x01) {
+                    log("Unsupported MS-MICE protocol version: 0x${version.toString(16)}")
                     break
                 }
 

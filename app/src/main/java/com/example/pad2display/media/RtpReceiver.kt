@@ -7,11 +7,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
@@ -44,38 +47,54 @@ class RtpReceiver(
     private val _stats = MutableStateFlow(RtpReceiverStats(boundPort = port))
     val stats: StateFlow<RtpReceiverStats> = _stats.asStateFlow()
 
-    @Synchronized
     fun start() {
-        if (_stats.value.isRunning && socket?.isBound == true && socket?.isClosed == false) {
+        val prevJob: Job?
+        synchronized(this) {
+            if (_stats.value.isRunning && socket?.isBound == true && socket?.isClosed == false) {
+                return
+            }
+            prevJob = stopLocked()
+        }
+        if (prevJob != null) {
+            try {
+                runBlocking { withTimeoutOrNull(400) { prevJob.cancelAndJoin() } }
+            } catch (_: Exception) {}
+        }
+
+        val s = DatagramSocket(null)
+        try {
+            s.reuseAddress = true
+            s.receiveBufferSize = 4 * 1024 * 1024 // 4 MB receive buffer to prevent packet drops
+            s.bind(InetSocketAddress("0.0.0.0", port))
+        } catch (e: Exception) {
+            try { s.close() } catch (_: Exception) {}
+            log("RTP Receiver bind error on :$port: ${e.message}")
             return
         }
-        stop()
+
+        synchronized(this) {
+            socket = s
+            _stats.value = _stats.value.copy(
+                isRunning = true,
+                boundPort = port
+            )
+        }
 
         receiveJob = scope.launch {
             var totalPackets = 0L
             var totalBytes = 0L
             var windowBytes = 0L
             var windowTime = System.currentTimeMillis()
+            var lastSeq = -1
 
             try {
-                val s = DatagramSocket(null)
-                s.reuseAddress = true
-                s.receiveBufferSize = 4 * 1024 * 1024 // 4 MB receive buffer to prevent packet drops
-                s.bind(InetSocketAddress("0.0.0.0", port))
-                socket = s
-
-                _stats.value = _stats.value.copy(
-                    isRunning = true,
-                    boundPort = port
-                )
                 log("RTP UDP Receiver listening on 0.0.0.0:$port (buffer=${s.receiveBufferSize / 1024} KB)")
 
                 val buffer = ByteArray(4096) // 4 KB buffer accommodating jumbo frames
                 val packet = DatagramPacket(buffer, buffer.size)
 
                 while (isActive && !s.isClosed) {
-                    // MUST reset packet length before each receive; otherwise Java DatagramSocket truncates
-                    // subsequent packets to the length of the previous packet!
+                    // Reset packet length before each receive to avoid DatagramSocket length truncation
                     packet.length = buffer.size
                     s.receive(packet)
                     val len = packet.length
@@ -88,9 +107,40 @@ class RtpReceiver(
                         continue
                     }
 
-                    if (len > 12) {
-                        onDataPacket?.invoke(buffer, 12, len - 12)
+                    // Parse & validate RFC 3550 / RFC 2250 RTP header (V=2, PT=33, CSRC, Ext, Padding)
+                    if (len < 12) continue
+                    val b0 = buffer[0].toInt() and 0xFF
+                    val version = (b0 ushr 6) and 0x03
+                    if (version != 2) continue
+                    val padding = (b0 and 0x20) != 0
+                    val extension = (b0 and 0x10) != 0
+                    val csrcCount = b0 and 0x0F
+                    val b1 = buffer[1].toInt() and 0xFF
+                    val payloadType = b1 and 0x7F
+                    if (payloadType != 33) continue
+
+                    var payloadOffset = 12 + (csrcCount * 4)
+                    if (extension) {
+                        if (payloadOffset + 4 > len) continue
+                        val extWords = ((buffer[payloadOffset + 2].toInt() and 0xFF) shl 8) or
+                            (buffer[payloadOffset + 3].toInt() and 0xFF)
+                        payloadOffset += 4 + (extWords * 4)
                     }
+                    var payloadEnd = len
+                    if (padding) {
+                        val padLen = buffer[len - 1].toInt() and 0xFF
+                        if (padLen == 0 || payloadEnd - padLen < payloadOffset) continue
+                        payloadEnd -= padLen
+                    }
+                    if (payloadEnd <= payloadOffset) continue
+
+                    val seq = ((buffer[2].toInt() and 0xFF) shl 8) or (buffer[3].toInt() and 0xFF)
+                    if (lastSeq >= 0 && seq == lastSeq) {
+                        continue
+                    }
+                    lastSeq = seq
+
+                    onDataPacket?.invoke(buffer, payloadOffset, payloadEnd - payloadOffset)
 
                     totalPackets++
                     totalBytes += len
@@ -113,27 +163,48 @@ class RtpReceiver(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (isActive) {
+                if (isActive && socket === s) {
                     log("RTP Receiver exception: ${e.message}")
                 }
             } finally {
-                stop()
+                synchronized(this@RtpReceiver) {
+                    if (socket === s) {
+                        try { s.close() } catch (_: Exception) {}
+                        socket = null
+                        receiveJob = null
+                        _stats.value = _stats.value.copy(isRunning = false, bitrateMbps = 0.0)
+                        log("RTP Receiver stopped")
+                    } else {
+                        try { s.close() } catch (_: Exception) {}
+                    }
+                }
             }
         }
     }
 
     @Synchronized
-    fun stop() {
+    private fun stopLocked(): Job? {
         try {
             socket?.close()
         } catch (_: Exception) {}
         socket = null
-        receiveJob?.cancel()
+        val job = receiveJob
         receiveJob = null
+        job?.cancel()
         _stats.value = _stats.value.copy(
             isRunning = false,
             bitrateMbps = 0.0
         )
+        return job
+    }
+
+    fun stop() {
+        val job = synchronized(this) { stopLocked() }
+        if (job != null) {
+            try {
+                runBlocking { withTimeoutOrNull(400) { job.cancelAndJoin() } }
+            } catch (_: Exception) {}
+        }
         log("RTP Receiver stopped")
     }
 

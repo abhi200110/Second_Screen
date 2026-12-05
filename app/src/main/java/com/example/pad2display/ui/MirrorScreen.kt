@@ -12,16 +12,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,10 +42,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -141,32 +147,61 @@ fun MirrorScreen(
                 }
             }
         } else {
-            // Live Mirrored Display Container
-            Box(
+            val currentAttachSurface by rememberUpdatedState(onAttachSurface)
+            val currentDetachSurface by rememberUpdatedState(onDetachSurface)
+
+            // Live Mirrored Display Container honoring active DisplayScaleMode
+            BoxWithConstraints(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
                     .clip(RoundedCornerShape(10.dp))
+                    .clipToBounds()
                     .background(Color.Black)
                     .border(1.dp, LovableTheme.colors.line, RoundedCornerShape(10.dp))
                     .clickable { showControls = !showControls }
             ) {
+                val videoAspect = videoFormat?.aspectRatio ?: (16f / 9f)
+                val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1.6f
+                val previewModifier = when (scaleMode) {
+                    DisplayScaleMode.FIT -> {
+                        if (videoAspect > containerAspect) {
+                            Modifier.fillMaxWidth().aspectRatio(videoAspect)
+                        } else {
+                            Modifier.fillMaxHeight().aspectRatio(videoAspect)
+                        }
+                    }
+                    DisplayScaleMode.FILL_CROP -> {
+                        if (videoAspect > containerAspect) {
+                            Modifier.wrapContentWidth(unbounded = true).fillMaxHeight().aspectRatio(videoAspect)
+                        } else {
+                            Modifier.wrapContentHeight(unbounded = true).fillMaxWidth().aspectRatio(videoAspect)
+                        }
+                    }
+                    DisplayScaleMode.STRETCH -> Modifier.fillMaxSize()
+                }
+
                 // Live Video Surface View
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
                             holder.addCallback(object : SurfaceHolder.Callback {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
-                                    onAttachSurface(holder.surface)
+                                    currentAttachSurface(holder.surface)
                                 }
-                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                    if (holder.surface.isValid) {
+                                        currentAttachSurface(holder.surface)
+                                    }
+                                }
                                 override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                    onDetachSurface()
+                                    currentDetachSurface()
                                 }
                             })
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = previewModifier
                 )
 
                 // Top Persistent Telemetry Bar

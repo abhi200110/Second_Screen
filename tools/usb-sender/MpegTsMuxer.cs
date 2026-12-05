@@ -60,10 +60,7 @@ internal sealed class MpegTsMuxer
         pkt[14] = 0x01;
         pkt[15] = (byte)(0xE0 | ((PmtPid >> 8) & 0x1F));
         pkt[16] = (byte)(PmtPid & 0xFF);
-        pkt[17] = 0x00;
-        pkt[18] = 0x00;
-        pkt[19] = 0x00;
-        pkt[20] = 0x00;
+        WriteCrc32(pkt.Slice(5, 12), pkt.Slice(17, 4));
 
         ms.Write(pkt);
     }
@@ -100,13 +97,23 @@ internal sealed class MpegTsMuxer
         pkt[20] = 0xF0;
         pkt[21] = 0x00;
 
-        // CRC32 placeholder (4 bytes)
-        pkt[22] = 0x00;
-        pkt[23] = 0x00;
-        pkt[24] = 0x00;
-        pkt[25] = 0x00;
+        WriteCrc32(pkt.Slice(5, 17), pkt.Slice(22, 4));
 
         ms.Write(pkt);
+    }
+
+    private static void WriteCrc32(ReadOnlySpan<byte> sectionData, Span<byte> dest)
+    {
+        uint crc = 0xFFFFFFFFu;
+        foreach (var b in sectionData)
+        {
+            crc ^= (uint)b << 24;
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 0x80000000u) != 0 ? (crc << 1) ^ 0x04C11DB7u : (crc << 1);
+            }
+        }
+        BinaryPrimitives.WriteUInt32BigEndian(dest, crc);
     }
 
     private void WriteVideoPes(MemoryStream ms, byte[] annexBData, long pts90Khz)

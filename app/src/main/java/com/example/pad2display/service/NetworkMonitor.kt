@@ -139,21 +139,29 @@ class NetworkMonitor(
      * Resolves the current local IPv4 address associated with the primary Wi-Fi interface (wlan0/p2p0).
      */
     fun resolveLocalWifiIp(): String? {
+        var ethFallback: String? = null
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
             for (iface in interfaces) {
                 if (!iface.isUp || iface.isLoopback) continue
                 val name = iface.name.lowercase()
-                if (name.startsWith("wlan") || name.startsWith("p2p") || name.startsWith("wifi") || name.startsWith("eth")) {
+                if (name.startsWith("wlan") || name.startsWith("wifi")) {
                     for (addr in iface.inetAddresses) {
                         if (!addr.isLoopbackAddress && addr is Inet4Address) {
                             return addr.hostAddress
                         }
                     }
+                } else if (ethFallback == null && name.startsWith("eth")) {
+                    for (addr in iface.inetAddresses) {
+                        if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                            ethFallback = addr.hostAddress
+                            break
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {}
-        return null
+        return ethFallback
     }
 
     companion object {
