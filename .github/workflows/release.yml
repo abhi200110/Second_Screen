@@ -37,8 +37,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-tags: true
 
       - name: Resolve and validate release tag
         id: resolve
@@ -50,10 +48,11 @@ jobs:
         run: |
           set -euo pipefail
 
+          CLEAN_INPUT="${INPUT_TAG//[[:space:]]/}"
           if [ "$REF_TYPE" = "tag" ]; then
             TAG="$REF_NAME"
-          elif [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
+          elif [ -n "$CLEAN_INPUT" ]; then
+            TAG="$CLEAN_INPUT"
           else
             VER="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
             if [ -z "$VER" ]; then
@@ -68,7 +67,7 @@ jobs:
             exit 1
           fi
 
-          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             echo "::error::Git tag '${TAG}' does not exist on origin. Push the tag first before dispatching."
             exit 1
           fi
