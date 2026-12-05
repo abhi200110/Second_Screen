@@ -939,5 +939,18 @@ sequenceDiagram
   - **Windows `.NET 10` Companion & System Tray Auto-Connector (`tools/usb-sender/`)**: DXGI + Media Foundation H.264 encoder with `SSU2`/MPEG-TS framing, reverse UIBC touch/stylus/mouse `SendInput` (x64 `40`-byte `INPUT` struct), and background `NotifyIcon` tray watcher (`--tray`) with **Run at Windows Sign-In**.
   - **Comprehensive Audit Remediation & Hardening**: Fixed H.264 `0x41` P-frame false HEVC detection, `RtspServer` M6 async crash/session preemption/`CSeq` serialization, `RtpReceiver` RFC 3550 validation, `AudioPlayer` multi-ADTS/4B LPCM framing & worker join teardown, `FullscreenPlayerScreen`/`MirrorScreen` live scaling & `rememberUpdatedState`, release log/JSON redaction, and Gradle `8.14.8` wrapper with SHA-256 verification.
 
+### GitHub Actions CI & Automated Release Publishing (`feature/github-release-workflow`)
+- **Continuous Integration ([`ci.yml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.github/workflows/ci.yml))**:
+  - Runs on `push` and `pull_request` targeting `dev` / `main` (and `workflow_dispatch`) with least-privilege `contents: read`.
+  - **`android-ci` (`ubuntu-latest`)**: Sets up JDK 17 + Gradle, executes `./gradlew test lint assembleDebug assembleRelease --no-daemon`, and uploads test/lint HTML & XML reports.
+  - **`windows-companion-ci` (`windows-latest`)**: Sets up `.NET 10.0.x` SDK and verifies `dotnet build tools/usb-sender/SecondScreenUsbSender.csproj -c Release`.
+- **Automated Release Publisher ([`release.yml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.github/workflows/release.yml))**:
+  - Triggers automatically on `v*` tag pushes (`push: tags: ['v*']`) or manually via `workflow_dispatch` (accepting an existing `tag` input such as `v1.4.0` and `prerelease` toggle).
+  - **`build-android`**: Checks out the target tag, runs `./gradlew test lint assembleRelease --no-daemon`, `zipalign`s and signs `SecondScreen-<tag>.apk` via `apksigner` using repository Secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`) or an ephemeral CI keystore fallback when secrets are unset.
+  - **`build-windows`**: Publishes `SecondScreenUsbSender` for `win-x64` (`net10.0-windows`), bundles `secondscreen-aoa.inf` and `README.md`, and compresses `SecondScreenUsbSender-<tag>-win-x64.zip`.
+  - **`publish-release`** (`permissions: contents: write`): Generates `SHA256SUMS.txt` and release notes (using `release/RELEASE_NOTES_<tag>.md` or GitHub generated notes), and idempotently creates or updates the GitHub Release via `gh release create` / `gh release upload --clobber`.
+- **Wrapper Permissions**: Marked `gradlew` executable (`100755`) in Git index for Linux CI runners.
+
+
 
 
