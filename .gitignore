@@ -11,6 +11,7 @@
 
 # Generated files
 bin/
+obj/
 gen/
 out/
 build/
@@ -57,3 +58,6 @@ Thumbs.db
 
 # Scratch and temporary scripts
 scratch/
+
+# Mockup & research
+.mockup/

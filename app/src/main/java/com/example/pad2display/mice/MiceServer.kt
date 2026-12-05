@@ -1,9 +1,12 @@
 package com.example.pad2display.mice
 
 import android.util.Log
+import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "MiceServer"
 
@@ -53,19 +57,21 @@ data class MiceServerState(
 class MiceServer(
     private val port: Int = MICE_TCP_PORT,
     private val onSourceReady: (sourceIp: String, rtspPort: Int, friendlyName: String) -> Unit,
-    private val onStopProjection: () -> Unit = {},
+    private val onStopProjection: (sourceIp: String) -> Unit = {},
     private val onLog: (String) -> Unit = {}
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    @Volatile
     private var serverSocket: ServerSocket? = null
     private var serverJob: Job? = null
+    private val activeClients = AtomicInteger(0)
 
     private val _serverState = MutableStateFlow(MiceServerState(boundPort = port))
     val serverState: StateFlow<MiceServerState> = _serverState.asStateFlow()
 
     @Synchronized
     fun start() {
-        if (_serverState.value.isRunning) {
+        if ((serverJob?.isActive == true && serverSocket?.isClosed == false) || _serverState.value.isRunning) {
             return
         }
 
@@ -89,13 +95,21 @@ class MiceServer(
                     } catch (e: Exception) {
                         break
                     }
+                    if (activeClients.get() >= 8) {
+                        log("Rejected MS-MICE connection from ${clientSocket.inetAddress?.hostAddress}: max concurrent clients reached")
+                        try { clientSocket.close() } catch (_: Exception) {}
+                        continue
+                    }
+                    val count = activeClients.incrementAndGet()
                     log("Accepted MS-MICE TCP connection from ${clientSocket.remoteSocketAddress}")
                     _serverState.value = _serverState.value.copy(
-                        connectedClientCount = _serverState.value.connectedClientCount + 1,
+                        connectedClientCount = count,
                         lastSourceIp = clientSocket.inetAddress.hostAddress
                     )
                     launch { handleClient(clientSocket) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (isActive) {
                     log("MICE Server error: ${e.message}")
@@ -104,12 +118,14 @@ class MiceServer(
                 try {
                     ss?.close()
                 } catch (_: Exception) {}
-                serverSocket = null
-                _serverState.value = _serverState.value.copy(
-                    isRunning = false,
-                    connectedClientCount = 0
-                )
-                log("MS-MICE Server stopped")
+                if (serverSocket === ss) {
+                    serverSocket = null
+                    _serverState.value = _serverState.value.copy(
+                        isRunning = false,
+                        connectedClientCount = 0
+                    )
+                    log("MS-MICE Server stopped")
+                }
             }
         }
     }
@@ -149,6 +165,10 @@ class MiceServer(
 
                 if (size !in 4..8192) {
                     log("Invalid or oversized MICE message size: $size (allowed 4..8192)")
+                    break
+                }
+                if (version != 0x01) {
+                    log("Unsupported MS-MICE protocol version: 0x${version.toString(16)}")
                     break
                 }
 
@@ -196,6 +216,11 @@ class MiceServer(
                             }
                         }
 
+                        if (rtspPort !in 1..65535) {
+                            log("Rejected SOURCE_READY from $clientIp: invalid RTSP port $rtspPort")
+                            break
+                        }
+
                         log("Parsed SOURCE_READY: Source='$friendlyName', RTSP Port=$rtspPort, ID=$sourceId, IP=$clientIp")
                         _serverState.value = _serverState.value.copy(
                             lastFriendlyName = friendlyName,
@@ -211,7 +236,7 @@ class MiceServer(
                         _serverState.value = _serverState.value.copy(
                             lastMessage = "STOP_PROJECTION from $clientIp"
                         )
-                        onStopProjection()
+                        onStopProjection(clientIp)
                     }
 
                     else -> {
@@ -219,6 +244,8 @@ class MiceServer(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (e is java.io.EOFException || e is java.net.SocketException) {
                 log("Client disconnected: $clientIp")
@@ -229,16 +256,24 @@ class MiceServer(
             try {
                 socket.close()
             } catch (_: Exception) {}
+            val remaining = activeClients.decrementAndGet().coerceAtLeast(0)
             _serverState.value = _serverState.value.copy(
-                connectedClientCount = maxOf(0, _serverState.value.connectedClientCount - 1)
+                connectedClientCount = remaining
             )
             log("MICE connection closed: $clientIp")
         }
     }
 
+    fun release() {
+        stop()
+        scope.coroutineContext[Job]?.cancel()
+    }
+
     private fun log(msg: String) {
-        Log.i(TAG, msg)
-        println("[MS-MICE Server] $msg")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, msg)
+            println("[MS-MICE Server] $msg")
+        }
         onLog("[MICE Server] $msg")
     }
 }

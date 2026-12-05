@@ -1,9 +1,13 @@
 package com.example.pad2display.uibc
 
 import android.util.Log
+import com.example.pad2display.BuildConfig
+import com.example.pad2display.service.NetworkMonitor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,10 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.OutputStream
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
 
@@ -26,8 +27,14 @@ data class UibcState(
     val isNegotiated: Boolean = false,
     val isConnected: Boolean = false,
     val isTouchEnabled: Boolean = true,
+    val isSmartDoubleClickEnabled: Boolean = true,
+    val isDoubleTapStabilizerEnabled: Boolean = true,
+    val isLongPressRightClickEnabled: Boolean = true,
     val packetsSent: Long = 0L,
-    val lastEvent: String = "Idle"
+    val lastEvent: String = "Idle",
+    val isStylusActive: Boolean = false,
+    val lastStylusPressure: Float = 0.0f,
+    val lastStylusTilt: String = "0°, 0°"
 )
 
 /**
@@ -45,8 +52,9 @@ data class UibcState(
 class UibcManager(
     private val onLog: (String) -> Unit = {}
 ) {
-    private val managerScope = CoroutineScope(Dispatchers.IO + Job())
+    private val managerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var connectionJob: Job? = null
+    @Volatile
     private var activeSocket: Socket? = null
 
     // Event queue for outgoing binary UIBC frames
@@ -64,6 +72,15 @@ class UibcManager(
     private val _isTouchEnabled = MutableStateFlow(true)
     val isTouchEnabled: StateFlow<Boolean> = _isTouchEnabled.asStateFlow()
 
+    private val _isSmartDoubleClickEnabled = MutableStateFlow(true)
+    val isSmartDoubleClickEnabled: StateFlow<Boolean> = _isSmartDoubleClickEnabled.asStateFlow()
+
+    private val _isDoubleTapStabilizerEnabled = MutableStateFlow(true)
+    val isDoubleTapStabilizerEnabled: StateFlow<Boolean> = _isDoubleTapStabilizerEnabled.asStateFlow()
+
+    private val _isLongPressRightClickEnabled = MutableStateFlow(true)
+    val isLongPressRightClickEnabled: StateFlow<Boolean> = _isLongPressRightClickEnabled.asStateFlow()
+
     private val _packetsSent = MutableStateFlow(0L)
     val packetsSent: StateFlow<Long> = _packetsSent.asStateFlow()
 
@@ -74,10 +91,13 @@ class UibcManager(
     val state: StateFlow<UibcState> = _state.asStateFlow()
 
     private fun updateState() {
-        _state.value = UibcState(
+        _state.value = _state.value.copy(
             isNegotiated = _isUibcNegotiated.value,
             isConnected = _isUibcConnected.value,
             isTouchEnabled = _isTouchEnabled.value,
+            isSmartDoubleClickEnabled = _isSmartDoubleClickEnabled.value,
+            isDoubleTapStabilizerEnabled = _isDoubleTapStabilizerEnabled.value,
+            isLongPressRightClickEnabled = _isLongPressRightClickEnabled.value,
             packetsSent = _packetsSent.value,
             lastEvent = _lastEventInfo.value
         )
@@ -92,6 +112,33 @@ class UibcManager(
         _isTouchEnabled.value = enabled
         updateState()
         log("Touch input ${if (enabled) "ENABLED" else "DISABLED"} by user")
+    }
+
+    /**
+     * Enables or disables Smart Double-Click (Single tap synthesizes double click to open apps directly).
+     */
+    fun setSmartDoubleClick(enabled: Boolean) {
+        _isSmartDoubleClickEnabled.value = enabled
+        updateState()
+        log("Smart Double-Click (Tap to Open) ${if (enabled) "ENABLED" else "DISABLED"}")
+    }
+
+    /**
+     * Enables or disables Double-Tap Coordinate Stabilization (snapping tap 2 to tap 1).
+     */
+    fun setDoubleTapStabilizer(enabled: Boolean) {
+        _isDoubleTapStabilizerEnabled.value = enabled
+        updateState()
+        log("Double-Tap Stabilizer ${if (enabled) "ENABLED" else "DISABLED"}")
+    }
+
+    /**
+     * Enables or disables Long-Press Context Menu (Right Click).
+     */
+    fun setLongPressRightClick(enabled: Boolean) {
+        _isLongPressRightClickEnabled.value = enabled
+        updateState()
+        log("Long-Press Right Click ${if (enabled) "ENABLED" else "DISABLED"}")
     }
 
     /**
@@ -140,7 +187,7 @@ class UibcManager(
                     s.reuseAddress = true
                     s.soTimeout = 15000
 
-                    val localAddr = findLocalAddressForDestination(remoteIp)
+                    val localAddr = NetworkMonitor.findLocalAddressForDestination(remoteIp)
                     if (localAddr != null) {
                         try {
                             s.bind(InetSocketAddress(localAddr, 0))
@@ -157,7 +204,31 @@ class UibcManager(
                     _isUibcConnected.value = true
                     updateState()
                     log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
+
+                    // Immediately transmit Windows Touchscreen and Pen Digitizer HID Report Descriptors over HIDC (Usage = 0x01)
+                    // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
+                    try {
+                        val touchDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                            inputPath = HidInputPath.USB.value,
+                            hidType = HidType.MULTI_TOUCH.value,
+                            descriptor = UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR
+                        )
+                        outStream.write(touchDescPacket)
+                        val penDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                            inputPath = HidInputPath.USB.value,
+                            hidType = HidType.SINGLE_TOUCH.value,
+                            descriptor = UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR
+                        )
+                        outStream.write(penDescPacket)
+                        outStream.flush()
+                        log(">>> Dispatched HIDC Touchscreen & Pen Report Descriptors to Windows VHF!")
+                    } catch (e: Exception) {
+                        log("Notice: Error sending HID descriptor: ${e.message}")
+                    }
                     break
+                } catch (e: CancellationException) {
+                    try { s.close() } catch (_: Exception) {}
+                    throw e
                 } catch (e: Exception) {
                     try {
                         s.close()
@@ -192,39 +263,209 @@ class UibcManager(
                         break
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log("UIBC channel error: ${e.message}")
             } finally {
-                _isUibcConnected.value = false
-                updateState()
                 try {
                     connectedSocket.close()
                 } catch (_: Exception) {}
-                activeSocket = null
+                if (activeSocket === connectedSocket) {
+                    activeSocket = null
+                    _isUibcConnected.value = false
+                    updateState()
+                }
                 log("UIBC TCP channel closed")
             }
         }
     }
 
+    private var videoWidth: Int = 1920
+    private var videoHeight: Int = 1080
+    private var lastCursorX: Int = 0
+    private var lastCursorY: Int = 0
+
+    /**
+     * Updates active video stream resolution for accurate 15-bit HID coordinate normalization.
+     */
+    fun setVideoDimensions(width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            videoWidth = width
+            videoHeight = height
+        }
+    }
+
     /**
      * Enqueues a touch or stylus event for transmission to the Windows PC.
+     * Dispatches both HIDC (Windows Virtual HID Framework) and Generic (WFD standard) packets.
      */
+    /**
+     * Dispatches high-precision active stylus/pen event with pressure and tilt over UIBC.
+     */
+    fun sendStylusEvent(pointer: TouchPointer, isDown: Boolean, inRange: Boolean = true) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+
+        try {
+            val penPacket = UibcProtocol.buildHidcPenReportPacket(
+                isDown = isDown,
+                inRange = inRange,
+                isBarrel = pointer.isBarrelSwitch,
+                isEraser = pointer.isEraser,
+                normX = pointer.x,
+                normY = pointer.y,
+                pressure = if (isDown) pointer.pressure else 0.0f,
+                tiltXDeg = pointer.tiltXDeg,
+                tiltYDeg = pointer.tiltYDeg,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight
+            )
+            val success = eventChannel.trySend(penPacket).isSuccess
+            if (success) {
+                val mode = if (isDown) "DOWN" else if (inRange) "HOVER" else "UP"
+                val pressPct = (pointer.pressure * 100).toInt()
+                _lastEventInfo.value = "Stylus $mode (${pointer.x}, ${pointer.y}) P:$pressPct% T:(${pointer.tiltXDeg.toInt()}°,${pointer.tiltYDeg.toInt()}°)"
+                _state.value = _state.value.copy(
+                    isStylusActive = true,
+                    lastStylusPressure = if (isDown) pointer.pressure else 0.0f,
+                    lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
+                    lastEvent = _lastEventInfo.value
+                )
+            }
+        } catch (e: Exception) {
+            if (BuildConfig.DEBUG) {
+                Log.e(TAG, "Failed to build stylus UIBC packet: ${e.message}", e)
+            }
+        }
+    }
+
     fun sendTouchEvent(type: GenericInputType, pointers: List<TouchPointer>) {
         if (!_isTouchEnabled.value || !_isUibcConnected.value) {
             return
         }
 
         try {
-            val packet = UibcProtocol.buildGenericTouchEvent(type, pointers)
-            val success = eventChannel.trySend(packet).isSuccess
+            val primary = pointers.firstOrNull() ?: return
+            val isDown = (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN || type == GenericInputType.MOUSE_MOVE_TOUCH_MOVE)
+
+            // Route active stylus directly to Windows Pen digitizer
+            if (primary.isStylus) {
+                sendStylusEvent(primary, isDown = isDown, inRange = primary.inRange)
+                return
+            }
+
+            // Dispatch HIDC Touch Report directly to Windows Virtual HID Framework (VHF) Touchscreen
+            val hidcTouchPacket = UibcProtocol.buildHidcTouchReportPacket(
+                isDown = isDown,
+                contactId = primary.pointerId,
+                normX = primary.x,
+                normY = primary.y,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight
+            )
+            val success = eventChannel.trySend(hidcTouchPacket).isSuccess
             if (success) {
-                val primary = pointers.firstOrNull()
-                val toolType = if (primary?.isStylus == true) "Stylus" else "Touch"
-                _lastEventInfo.value = "${type.name.substringAfterLast("_")} $toolType P=${pointers.size} (${primary?.x}, ${primary?.y})"
+                val toolType = if (primary.isStylus) "Stylus" else "Touch"
+                val state = if (isDown) "DOWN" else "UP"
+                _lastEventInfo.value = "$state $toolType (${primary.x}, ${primary.y})"
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "UIBC touch event sent: ${_lastEventInfo.value}")
+                }
                 updateState()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to build UIBC packet: ${e.message}", e)
+            if (BuildConfig.DEBUG) {
+                Log.e(TAG, "Failed to build UIBC packet: ${e.message}", e)
+            }
+        }
+    }
+
+    /**
+     * Synthesizes a high-precision touch click sequence at the specified coordinates.
+     *
+     * Grounded in Windows User-Mode Driver Framework (WUDF) behavior:
+     * 1. Holds Touch Down for 40ms to satisfy Windows message queue debouncing.
+     * 2. Delivers Touch Up with Contact Count = 1 for complete lift-off detection.
+     * 3. For double clicks: executes second click at the EXACT same pixel coordinate (0px drift),
+     *    satisfying Windows SM_CXDOUBLECLK (4px threshold) and opening desktop apps immediately.
+     */
+    fun sendClick(x: Int, y: Int, isDouble: Boolean = false, pointerId: Int = 0) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+
+        managerScope.launch {
+            val ptr = listOf(TouchPointer(pointerId, x, y))
+
+            // Click 1: Touch Down
+            sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, ptr)
+            delay(40) // 40ms press hold for debouncing
+            // Click 1: Touch Up
+            sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, ptr)
+
+            if (isDouble) {
+                delay(60) // Inter-tap interval for Windows double-tap app launch
+                // Click 2: Touch Down at exact same coordinate (0 pixel drift!)
+                sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, ptr)
+                delay(40)
+                // Click 2: Touch Up
+                sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, ptr)
+                _lastEventInfo.value = "OPEN_APP ($x, $y) [2x]"
+                updateState()
+            } else {
+                _lastEventInfo.value = "CLICK ($x, $y) [1x]"
+                updateState()
+            }
+        }
+    }
+
+    /**
+     * Sends keyboard event over UIBC via both HIDC and Generic formats.
+     */
+    fun sendKeyEvent(keyCode: Int, isDown: Boolean) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+        try {
+            // 1. HIDC Keyboard Report (USB HID Usage Table: 0x65 for Application/Context Menu)
+            val usbKeyCode = if (keyCode == 0x5D) 0x65 else keyCode
+            val hidcKeyPacket = UibcProtocol.buildHidcKeyboardReportPacket(
+                modifiers = 0,
+                keyCode = if (isDown) usbKeyCode else 0x00
+            )
+            eventChannel.trySend(hidcKeyPacket)
+
+            // 2. Generic Keyboard Report
+            val packet = UibcProtocol.buildGenericKeyEvent(isDown = isDown, keyCode1 = keyCode)
+            eventChannel.trySend(packet)
+
+            val action = if (isDown) "KEY_DOWN" else "KEY_UP"
+            _lastEventInfo.value = "$action 0x${keyCode.toString(16).uppercase()}"
+            updateState()
+        } catch (e: Exception) {
+            if (BuildConfig.DEBUG) {
+                Log.e(TAG, "Failed to build UIBC key packet: ${e.message}", e)
+            }
+        }
+    }
+
+    /**
+     * Synthesizes a Windows Right-Click / Context Menu invocation at (x, y).
+     *
+     * Dispatches HIDC Mouse Right Click (Button 2) and Windows Application Menu Key (0x65 / 0x5D).
+     */
+    fun sendRightClick(x: Int, y: Int, pointerId: Int = 0) {
+        if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+        managerScope.launch {
+            val ptr = listOf(TouchPointer(pointerId, x, y))
+            sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, ptr)
+            delay(20)
+
+            // HIDC Mouse Right Click Down/Up (Button 2 = 0x02)
+            val rightDown = UibcProtocol.buildHidcMouseReportPacket(buttons = 0x02, dx = 0, dy = 0)
+            eventChannel.trySend(rightDown)
+            delay(40)
+            val rightUp = UibcProtocol.buildHidcMouseReportPacket(buttons = 0x00, dx = 0, dy = 0)
+            eventChannel.trySend(rightUp)
+
+            _lastEventInfo.value = "RIGHT_CLICK ($x, $y)"
+            updateState()
         }
     }
 
@@ -242,48 +483,12 @@ class UibcManager(
         updateState()
     }
 
-    /**
-     * Finds local network interface IP sharing the subnet with destIp (essential for Wi-Fi Direct p2p0 routing).
-     */
-    private fun findLocalAddressForDestination(destIp: String): InetAddress? {
-        try {
-            val destParts = destIp.split(".").mapNotNull { it.toIntOrNull() }
-            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: return null
-
-            // 1. Check for exact /24 subnet match (e.g. 192.168.137.x or 192.168.0.x)
-            for (intf in interfaces) {
-                if (!intf.isUp || intf.isLoopback) continue
-                for (addr in intf.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        val localParts = addr.hostAddress?.split(".")?.mapNotNull { it.toIntOrNull() } ?: emptyList()
-                        if (localParts.size >= 3 && destParts.size >= 3 &&
-                            localParts[0] == destParts[0] &&
-                            localParts[1] == destParts[1] &&
-                            localParts[2] == destParts[2]
-                        ) {
-                            return addr
-                        }
-                    }
-                }
-            }
-
-            // 2. Check for any interface whose name contains "p2p"
-            for (intf in interfaces) {
-                if (!intf.isUp || intf.isLoopback) continue
-                if (intf.name.contains("p2p", ignoreCase = true)) {
-                    for (addr in intf.inetAddresses) {
-                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            return addr
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-        return null
+    fun release() {
+        disconnect()
+        managerScope.coroutineContext[Job]?.cancel()
     }
 
     private fun log(message: String) {
-        Log.w(TAG, message)
         onLog("[UIBC] $message")
     }
 }

@@ -1,7 +1,7 @@
 package com.example.pad2display.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,14 +18,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,9 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,10 +43,17 @@ import com.example.pad2display.media.VideoFormatInfo
 import com.example.pad2display.rtsp.RtspEngineState
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.MirrorConnectionMode
-import com.example.pad2display.ui.components.SectionHeader
-import com.example.pad2display.ui.components.StatusBadge
-import com.example.pad2display.ui.components.VisilyCard
+import com.example.pad2display.ui.components.LovableBadge
+import com.example.pad2display.ui.components.LovableLabel
+import com.example.pad2display.ui.components.LovablePanel
+import com.example.pad2display.ui.components.LovableSegmentedControl
+import com.example.pad2display.ui.components.LovableStatusDot
+import com.example.pad2display.ui.components.LovableToggle
+import com.example.pad2display.ui.components.dimensionsLabel
 
+/**
+ * Session Screen matching the Lovable UI Design System with Real Live Controls.
+ */
 @Composable
 fun SessionScreen(
     connectionState: ConnectionState,
@@ -64,7 +65,16 @@ fun SessionScreen(
     scaleMode: DisplayScaleMode,
     isTouchEnabled: Boolean,
     isAudioEnabled: Boolean,
+    isAudioMuted: Boolean = false,
+    audioCodecInfo: String = "Inactive",
+    audioVolume: Float = 1.0f,
+    onToggleAudioMute: (Boolean) -> Unit = {},
+    onSetAudioVolume: (Float) -> Unit = {},
     streamFps: Int = 60,
+    keepScreenAwake: Boolean = true,
+    onToggleKeepScreenAwake: (Boolean) -> Unit = {},
+    onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
+    onToggleTouch: () -> Unit = {},
     onOpenFullscreen: () -> Unit,
     onDisconnect: () -> Unit,
     onNavigateTab: (NavTab) -> Unit,
@@ -77,371 +87,311 @@ fun SessionScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        // Section Title
-        SectionHeader(
-            title = "Connected Session",
-            subtitle = if (isStreaming) "Real-time stream telemetry" else "No active connection"
-        )
+        // Top Header
+        Column(modifier = Modifier.padding(bottom = 16.dp)) {
+            Text(
+                text = "Session",
+                color = LovableTheme.colors.foreground,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Your connection, under control.",
+                color = LovableTheme.colors.muted,
+                fontSize = 13.sp
+            )
+        }
 
-        // Hero Card: Session Status
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-            color = Color.Transparent
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        if (isStreaming) {
-                            Brush.linearGradient(
-                                listOf(Color(0xFF065F46), Color(0xFF047857), Color(0xFF0F172A))
-                            )
-                        } else {
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                            )
-                        }
+        if (!isStreaming) {
+            // Empty State Panel
+            LovablePanel(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(24.dp)) {
+                    Text(
+                        text = "No active session",
+                        color = LovableTheme.colors.foreground,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    .padding(20.dp)
-            ) {
-                Column {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Connect from Windows (Win + K) to control live session streaming.",
+                        color = LovableTheme.colors.muted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Button(
+                        onClick = { onNavigateTab(NavTab.OVERVIEW) },
+                        colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Home,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Find a PC", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else {
+            // Active Session Controls Panel
+            LovablePanel(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    // Device Header & Live Status Badge
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatusBadge(
-                            text = if (isStreaming) "LIVE STREAMING" else "IDLE / DISCONNECTED",
-                            dotColor = if (isStreaming) VisilySuccess else VisilyTextMuted,
-                            containerColor = Color.Black.copy(alpha = 0.3f),
-                            borderColor = if (isStreaming) VisilySuccess.copy(alpha = 0.4f) else VisilyCardBorder
-                        )
-
-                        Text(
-                            text = connectionMode.title,
-                            color = Color.White.copy(alpha = 0.8f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isStreaming) VisilySuccess.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.1f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Computer,
-                                contentDescription = null,
-                                tint = if (isStreaming) VisilySuccess else VisilyTextSecondary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LovableStatusDot(live = true, small = false)
+                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = if (isStreaming) sourceHost else "Ready to Connect",
-                                color = Color.White,
-                                fontSize = 18.sp,
+                                text = sourceHost,
+                                color = LovableTheme.colors.foreground,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+
+                        Surface(
+                            color = LovableTheme.colors.accentBg,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LovableTheme.colors.accent.copy(alpha = 0.3f))
+                        ) {
                             Text(
-                                text = if (isStreaming) {
-                                    val res = videoFormat?.let { "${it.width} × ${it.height}" } ?: resolutionPreference.title
-                                    "$res • ${streamFps} FPS • ${String.format("%.1f", rtpStats.bitrateMbps)} Mbps"
-                                } else {
-                                    "Waiting for Windows Win + K connection"
-                                },
-                                color = Color.White.copy(alpha = 0.75f),
-                                fontSize = 12.sp
+                                text = "CONNECTED",
+                                color = LovableTheme.colors.accent,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // 2 Large Metric Cards (Resolution & Frame Rate)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = LovableTheme.colors.panel2,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LovableTheme.colors.line),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                LovableLabel(text = "Resolution")
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = videoFormat?.dimensionsLabel ?: resolutionPreference.title,
+                                    color = LovableTheme.colors.foreground,
+                                    fontSize = 20.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = LovableTheme.colors.panel2,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LovableTheme.colors.line),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                LovableLabel(text = "Frame rate")
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    Text(
+                                        text = "$streamFps",
+                                        color = LovableTheme.colors.foreground,
+                                        fontSize = 20.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "FPS",
+                                        color = LovableTheme.colors.muted,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // Display Scaling Segmented Control
+                    LovableLabel(text = "Display Scaling")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LovableSegmentedControl(
+                        options = listOf(DisplayScaleMode.FIT, DisplayScaleMode.FILL_CROP, DisplayScaleMode.STRETCH),
+                        selectedOption = scaleMode,
+                        onOptionSelected = onSelectScaleMode,
+                        labelProvider = { mode ->
+                            when (mode) {
+                                DisplayScaleMode.FIT -> "Fit (Aspect)"
+                                DisplayScaleMode.FILL_CROP -> "Fill (Zero Bars)"
+                                DisplayScaleMode.STRETCH -> "Stretch"
+                            }
+                        }
+                    )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    // Audio Routing Segmented Control
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LovableLabel(text = "Audio Routing")
+                        LovableBadge(text = if (isStreaming) audioCodecInfo else "Speaker Playback (Ready)")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LovableSegmentedControl(
+                        options = listOf("Speaker", "Mute"),
+                        selectedOption = if (isAudioMuted) "Mute" else "Speaker",
+                        onOptionSelected = { mode ->
+                            onToggleAudioMute(mode == "Mute")
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Input Mode Segmented Control
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LovableLabel(text = "Input Mode")
+                        LovableBadge(text = if (isTouchEnabled) "HIDC Active" else "View Only")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LovableSegmentedControl(
+                        options = listOf("Touch / Stylus", "View Only"),
+                        selectedOption = if (isTouchEnabled) "Touch / Stylus" else "View Only",
+                        onOptionSelected = { mode ->
+                            val wantTouch = mode == "Touch / Stylus"
+                            if (wantTouch != isTouchEnabled) onToggleTouch()
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // Real Action Toggles (Keep Screen Awake & Multi-Touch UIBC)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (isStreaming) {
-                            Button(
-                                onClick = onOpenFullscreen,
-                                colors = ButtonDefaults.buttonColors(containerColor = VisilyPrimary),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Open Fullscreen", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            }
+                        LovableToggle(
+                            label = "Keep screen awake",
+                            checked = keepScreenAwake,
+                            onCheckedChange = onToggleKeepScreenAwake,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                            Button(
-                                onClick = onDisconnect,
-                                colors = ButtonDefaults.buttonColors(containerColor = VisilyDanger),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("End", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = { onNavigateTab(NavTab.HOME) },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Go to Connection Center", color = Color.White, fontSize = 13.sp)
-                            }
+                        LovableToggle(
+                            label = "Multi-touch input (UIBC)",
+                            checked = isTouchEnabled,
+                            onCheckedChange = { onToggleTouch() },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // Telemetry Readout (Session uptime & bitrate)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "session active · MPEG-TS / H.264",
+                            color = LovableTheme.colors.muted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts",
+                            color = LovableTheme.colors.muted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // Primary Actions: Enter Fullscreen & Disconnect
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenFullscreen,
+                            colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fullscreen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Enter Fullscreen",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onDisconnect,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, LovableTheme.colors.danger.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = LovableTheme.colors.danger
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LinkOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Disconnect",
+                                color = LovableTheme.colors.danger,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Performance & Telemetry Grid (Page 2 & 6 in Visily)
-        SectionHeader(
-            title = "Performance Metrics",
-            subtitle = "Live stream health"
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MetricCard(
-                title = "Live Bitrate",
-                value = String.format("%.1f", rtpStats.bitrateMbps),
-                unit = "Mbps",
-                icon = Icons.Default.Speed,
-                accentColor = VisilyPrimaryLight,
-                modifier = Modifier.weight(1f)
-            )
-
-            MetricCard(
-                title = "Frame Rate",
-                value = "$streamFps",
-                unit = "FPS",
-                icon = Icons.Default.DisplaySettings,
-                accentColor = VisilySuccess,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MetricCard(
-                title = "Resolution",
-                value = videoFormat?.let { "${it.width}×${it.height}" } ?: resolutionPreference.nominalWidth.toString(),
-                unit = videoFormat?.ratioLabel ?: "Auto",
-                icon = Icons.Default.AspectRatio,
-                accentColor = Color(0xFFA855F7), // Purple
-                modifier = Modifier.weight(1f)
-            )
-
-            MetricCard(
-                title = "Packets Processed",
-                value = "${rtpStats.packetsReceived}",
-                unit = "pkts",
-                icon = Icons.Default.Computer,
-                accentColor = VisilyWarning,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Quick Controls Cards (Visily Page 2 bottom section)
-        SectionHeader(
-            title = "Quick Configuration",
-            subtitle = "Tap to tune specific features"
-        )
-
-        VisilyCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onNavigateTab(NavTab.DISPLAY) }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(VisilyPrimary.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.DisplaySettings, contentDescription = null, tint = VisilyPrimaryLight, modifier = Modifier.size(20.dp))
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Display Scaling", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text("Current mode: ${scaleMode.title}", color = VisilyTextSecondary, fontSize = 12.sp)
-                }
-                StatusBadge(text = scaleMode.name, dotColor = VisilyPrimaryLight)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        VisilyCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onNavigateTab(NavTab.INPUT) }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(VisilySuccess.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.TouchApp, contentDescription = null, tint = VisilySuccess, modifier = Modifier.size(20.dp))
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("UIBC Touchback", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(if (isTouchEnabled) "Touch & Stylus active" else "Input back-channel disabled", color = VisilyTextSecondary, fontSize = 12.sp)
-                }
-                StatusBadge(
-                    text = if (isTouchEnabled) "ENABLED" else "DISABLED",
-                    dotColor = if (isTouchEnabled) VisilySuccess else VisilyTextMuted
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        VisilyCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onNavigateTab(NavTab.AUDIO) }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFA855F7).copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(20.dp))
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Audio Streaming", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(if (isAudioEnabled) "Tablet Speakers (AAC)" else "Muted / PC Speaker", color = VisilyTextSecondary, fontSize = 12.sp)
-                }
-                StatusBadge(
-                    text = if (isAudioEnabled) "ACTIVE" else "MUTED",
-                    dotColor = if (isAudioEnabled) VisilySuccess else VisilyTextMuted
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun MetricCard(
-    title: String,
-    value: String,
-    unit: String,
-    icon: ImageVector,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    VisilyCard(
-        modifier = modifier
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = title, color = VisilyTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Icon(imageVector = icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = value,
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = unit,
-                    color = VisilyTextMuted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
-            }
-        }
-    }
-}
-
-@androidx.compose.ui.tooling.preview.Preview(
-    name = "Session Screen - Tablet Preview",
-    showBackground = true,
-    widthDp = 1000,
-    heightDp = 700
-)
-@Composable
-private fun SessionScreenPreview() {
-    SecondScreenTheme {
-        SessionScreen(
-            connectionState = ConnectionState.STREAMING,
-            connectionMode = MirrorConnectionMode.INFRASTRUCTURE_MICE,
-            rtspState = com.example.pad2display.rtsp.RtspEngineState(remoteAddress = "192.168.0.105"),
-            rtpStats = com.example.pad2display.media.RtpReceiverStats(
-                isRunning = true,
-                packetsReceived = 15420L,
-                bitrateMbps = 42.5
-            ),
-            videoFormat = VideoFormatInfo(2736, 1824),
-            resolutionPreference = ResolutionPreference.PAD2_3K_NATIVE,
-            scaleMode = DisplayScaleMode.FIT,
-            isTouchEnabled = true,
-            isAudioEnabled = true,
-            streamFps = 60,
-            onOpenFullscreen = {},
-            onDisconnect = {},
-            onNavigateTab = {}
-        )
     }
 }

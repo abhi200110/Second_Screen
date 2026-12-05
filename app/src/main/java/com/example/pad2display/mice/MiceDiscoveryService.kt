@@ -6,9 +6,20 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import androidx.core.content.edit
+import com.example.pad2display.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 private const val TAG = "MiceDiscoveryService"
@@ -43,7 +54,7 @@ class MiceDiscoveryService(
     private val prefs = context.getSharedPreferences("mice_prefs", Context.MODE_PRIVATE)
     private val containerUuid: String = prefs.getString("container_id", null) ?: run {
         val newId = UUID.randomUUID().toString()
-        prefs.edit().putString("container_id", newId).apply()
+        prefs.edit { putString("container_id", newId) }
         newId
     }
 
@@ -54,10 +65,32 @@ class MiceDiscoveryService(
 
     private var displayRegistrationListener: NsdManager.RegistrationListener? = null
     private var miracastRegistrationListener: NsdManager.RegistrationListener? = null
+    @Volatile
+    private var pendingUnregisterCount = 0
+    @Volatile
+    private var unregisterCompleted: CompletableDeferred<Unit>? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var restartJob: Job? = null
+
+    /**
+     * Forces a fresh mDNS/DNS-SD broadcast by tearing down any stale NsdManager
+     * registration and re-advertising _display._tcp and _miracast._tcp once unregistration finishes.
+     */
+    fun restartAdvertising(deviceName: String = "OnePlus Pad 2") {
+        val waitDeferred = stopAdvertisingInternal()
+        restartJob = scope.launch {
+            if (waitDeferred != null) {
+                withTimeoutOrNull(600) { waitDeferred.await() }
+            }
+            if (isActive) {
+                startAdvertising(deviceName)
+            }
+        }
+    }
 
     @Synchronized
     fun startAdvertising(deviceName: String = "OnePlus Pad 2") {
-        if (_discoveryState.value.isAdvertising) {
+        if (_discoveryState.value.isAdvertising || displayRegistrationListener != null || miracastRegistrationListener != null) {
             log("Already advertising MS-MICE services")
             return
         }
@@ -74,7 +107,6 @@ class MiceDiscoveryService(
         }
 
         _discoveryState.value = _discoveryState.value.copy(
-            isAdvertising = true,
             serviceName = deviceName,
             containerId = containerUuid,
             lastError = null
@@ -86,6 +118,8 @@ class MiceDiscoveryService(
             "{$containerUuid}"
         }
 
+        var anyStarted = false
+
         // 1. Register _display._tcp per [MS-MICE] 3.1.3
         val displayServiceInfo = NsdServiceInfo().apply {
             serviceName = deviceName
@@ -95,18 +129,25 @@ class MiceDiscoveryService(
             setAttribute("wfd_ctrl_port", "7236")
         }
 
-        displayRegistrationListener = createRegistrationListener(MICE_SERVICE_TYPE_DISPLAY) { registered ->
-            _discoveryState.value = _discoveryState.value.copy(registeredDisplay = registered)
+        val displayListener = createRegistrationListener(MICE_SERVICE_TYPE_DISPLAY) { registered ->
+            val current = _discoveryState.value
+            _discoveryState.value = current.copy(
+                registeredDisplay = registered,
+                isAdvertising = registered || current.registeredMiracast
+            )
         }
+        displayRegistrationListener = displayListener
 
         try {
             nsdManager.registerService(
                 displayServiceInfo,
                 NsdManager.PROTOCOL_DNS_SD,
-                displayRegistrationListener
+                displayListener
             )
+            anyStarted = true
             log("Registered mDNS service $deviceName.$MICE_SERVICE_TYPE_DISPLAY on port $MICE_TCP_PORT")
         } catch (e: Exception) {
+            displayRegistrationListener = null
             log("Failed to register $MICE_SERVICE_TYPE_DISPLAY: ${e.message}")
             _discoveryState.value = _discoveryState.value.copy(lastError = e.message)
         }
@@ -120,31 +161,62 @@ class MiceDiscoveryService(
             setAttribute("wfd_ctrl_port", "7236")
         }
 
-        miracastRegistrationListener = createRegistrationListener(MICE_SERVICE_TYPE_MIRACAST) { registered ->
-            _discoveryState.value = _discoveryState.value.copy(registeredMiracast = registered)
+        val miracastListener = createRegistrationListener(MICE_SERVICE_TYPE_MIRACAST) { registered ->
+            val current = _discoveryState.value
+            _discoveryState.value = current.copy(
+                registeredMiracast = registered,
+                isAdvertising = current.registeredDisplay || registered
+            )
         }
+        miracastRegistrationListener = miracastListener
 
         try {
             nsdManager.registerService(
                 miracastServiceInfo,
                 NsdManager.PROTOCOL_DNS_SD,
-                miracastRegistrationListener
+                miracastListener
             )
+            anyStarted = true
             log("Registered mDNS service $deviceName.$MICE_SERVICE_TYPE_MIRACAST on port $MICE_TCP_PORT")
         } catch (e: Exception) {
+            miracastRegistrationListener = null
             log("Failed to register $MICE_SERVICE_TYPE_MIRACAST: ${e.message}")
+        }
+
+        if (!anyStarted) {
+            try {
+                if (multicastLock?.isHeld == true) multicastLock?.release()
+            } catch (_: Exception) {}
+            multicastLock = null
+            _discoveryState.value = _discoveryState.value.copy(isAdvertising = false)
         }
     }
 
     @Synchronized
     fun stopAdvertising() {
-        if (!_discoveryState.value.isAdvertising) return
+        stopAdvertisingInternal()
+    }
+
+    @Synchronized
+    private fun stopAdvertisingInternal(): CompletableDeferred<Unit>? {
+        restartJob?.cancel()
+        restartJob = null
+        val hasActive = _discoveryState.value.isAdvertising ||
+            displayRegistrationListener != null ||
+            miracastRegistrationListener != null
+        if (!hasActive) return null
+
+        var count = 0
+        val deferred = CompletableDeferred<Unit>()
+        unregisterCompleted = deferred
 
         displayRegistrationListener?.let {
             try {
+                count++
                 nsdManager.unregisterService(it)
                 log("Unregistered $MICE_SERVICE_TYPE_DISPLAY")
             } catch (e: Exception) {
+                count--
                 log("Error unregistering $MICE_SERVICE_TYPE_DISPLAY: ${e.message}")
             }
         }
@@ -152,16 +224,26 @@ class MiceDiscoveryService(
 
         miracastRegistrationListener?.let {
             try {
+                count++
                 nsdManager.unregisterService(it)
                 log("Unregistered $MICE_SERVICE_TYPE_MIRACAST")
             } catch (e: Exception) {
+                count--
                 log("Error unregistering $MICE_SERVICE_TYPE_MIRACAST: ${e.message}")
             }
         }
         miracastRegistrationListener = null
 
+        pendingUnregisterCount = count
+        if (count <= 0) {
+            deferred.complete(Unit)
+            unregisterCompleted = null
+        }
+
         try {
-            multicastLock?.release()
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
         } catch (_: Exception) {}
         multicastLock = null
 
@@ -171,6 +253,13 @@ class MiceDiscoveryService(
             registeredMiracast = false
         )
         log("Stopped MS-MICE mDNS advertising")
+        return deferred
+    }
+
+    fun release() {
+        restartJob?.cancel()
+        stopAdvertising()
+        scope.coroutineContext[Job]?.cancel()
     }
 
     private fun createRegistrationListener(
@@ -186,23 +275,35 @@ class MiceDiscoveryService(
         override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
             log("mDNS service registration failed for $serviceType (error code: $errorCode)")
             onStatusChanged(false)
+            if (serviceType == MICE_SERVICE_TYPE_DISPLAY) displayRegistrationListener = null
+            if (serviceType == MICE_SERVICE_TYPE_MIRACAST) miracastRegistrationListener = null
             _discoveryState.value = _discoveryState.value.copy(lastError = "Registration error: $errorCode")
         }
 
         override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
             log("mDNS service unregistered: ${serviceInfo.serviceName}.$serviceType")
             onStatusChanged(false)
+            if (pendingUnregisterCount > 0 && --pendingUnregisterCount <= 0) {
+                unregisterCompleted?.complete(Unit)
+                unregisterCompleted = null
+            }
         }
 
         override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
             log("mDNS service unregistration failed for $serviceType (error code: $errorCode)")
             onStatusChanged(false)
+            if (pendingUnregisterCount > 0 && --pendingUnregisterCount <= 0) {
+                unregisterCompleted?.complete(Unit)
+                unregisterCompleted = null
+            }
         }
     }
 
     private fun log(msg: String) {
-        Log.i(TAG, msg)
-        println("[MS-MICE Discovery] $msg")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, msg)
+            println("[MS-MICE Discovery] $msg")
+        }
         onLog("[MICE Discovery] $msg")
     }
 }
