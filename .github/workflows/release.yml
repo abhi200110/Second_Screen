@@ -1,0 +1,348 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & publish (e.g. v1.4.0). Leave blank to use current versionName.'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-metadata:
+    name: Resolve Release Tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-tags: true
+
+      - name: Resolve and validate release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            VER="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
+            if [ -z "$VER" ]; then
+              echo "::error::Could not determine versionName from app/build.gradle.kts"
+              exit 1
+            fi
+            TAG="v${VER}"
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z._-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: '$TAG'. Expected vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Git tag '${TAG}' does not exist on origin. Push the tag first before dispatching."
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          IS_PRERELEASE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || [[ "$TAG" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG} (version=${VERSION}, prerelease=${IS_PRERELEASE})"
+
+  build-android:
+    name: Build & Sign Android APK
+    needs: resolve-metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing_mode: ${{ steps.sign.outputs.signing_mode }}
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-metadata.outputs.tag }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Accept Android SDK licenses if needed
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Run unit tests, lint, and assembleRelease
+        run: ./gradlew test lint assembleRelease --no-daemon
+
+      - name: Align and sign release APK
+        id: sign
+        env:
+          RELEASE_TAG: ${{ needs.resolve-metadata.outputs.tag }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED_APK" ]; then
+            UNSIGNED_APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n1)"
+          fi
+          if [ -z "$UNSIGNED_APK" ] || [ ! -f "$UNSIGNED_APK" ]; then
+            echo "::error::Release APK was not produced by assembleRelease"
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            echo "::error::Android build-tools directory not found under $ANDROID_HOME"
+            exit 1
+          fi
+
+          ALIGNED_APK="/tmp/app-aligned.apk"
+          OUT_APK="dist/SecondScreen-${RELEASE_TAG}.apk"
+          KEYSTORE_FILE="/tmp/release-signing.keystore"
+          cleanup() {
+            rm -f "$ALIGNED_APK" "$KEYSTORE_FILE" "${OUT_APK}.idsig"
+          }
+          trap cleanup EXIT
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+
+          if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] && \
+             [ -n "${RELEASE_KEYSTORE_PASSWORD:-}" ] && \
+             [ -n "${RELEASE_KEY_ALIAS:-}" ] && \
+             [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks "$KEYSTORE_FILE" \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --ks-pass env:RELEASE_KEYSTORE_PASSWORD \
+              --key-pass env:RELEASE_KEY_PASSWORD \
+              --out "$OUT_APK" \
+              "$ALIGNED_APK"
+            echo "signing_mode=release_secret" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::RELEASE_KEYSTORE_* secrets not configured; signing with ephemeral CI keystore."
+            EPHEMERAL_PASS="$(openssl rand -hex 24)"
+            export EPHEMERAL_PASS
+            keytool -genkeypair \
+              -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype PKCS12 \
+              -alias secondscreen-ci \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=SecondScreen CI,O=SecondScreen" \
+              -storepass:env EPHEMERAL_PASS \
+              -keypass:env EPHEMERAL_PASS >/dev/null 2>&1
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks "$KEYSTORE_FILE" \
+              --ks-key-alias secondscreen-ci \
+              --ks-pass env:EPHEMERAL_PASS \
+              --key-pass env:EPHEMERAL_PASS \
+              --out "$OUT_APK" \
+              "$ALIGNED_APK"
+            echo "signing_mode=ephemeral_ci" >> "$GITHUB_OUTPUT"
+          fi
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$OUT_APK"
+          ls -lh "$OUT_APK"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/SecondScreen-${{ needs.resolve-metadata.outputs.tag }}.apk
+          if-no-files-found: error
+          retention-days: 5
+
+  build-windows:
+    name: Build Windows USB Companion
+    needs: resolve-metadata
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-metadata.outputs.tag }}
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish SecondScreenUsbSender (win-x64)
+        env:
+          RELEASE_TAG: ${{ needs.resolve-metadata.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = "dist/SecondScreenUsbSender-win-x64"
+          $zipPath = "dist/SecondScreenUsbSender-$($env:RELEASE_TAG)-win-x64.zip"
+
+          dotnet publish tools/usb-sender/SecondScreenUsbSender.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -o $outDir `
+            --nologo
+
+          if (Test-Path "tools/usb-sender/drivers/secondscreen-aoa.inf") {
+            Copy-Item "tools/usb-sender/drivers/secondscreen-aoa.inf" -Destination $outDir -Force
+          }
+          if (Test-Path "tools/usb-sender/README.md") {
+            Copy-Item "tools/usb-sender/README.md" -Destination $outDir -Force
+          }
+
+          Compress-Archive -Path "$outDir/*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Upload Windows companion ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-companion
+          path: dist/SecondScreenUsbSender-${{ needs.resolve-metadata.outputs.tag }}-win-x64.zip
+          if-no-files-found: error
+          retention-days: 5
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - resolve-metadata
+      - build-android
+      - build-windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-metadata.outputs.tag }}
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums and release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.resolve-metadata.outputs.tag }}
+          SIGNING_MODE: ${{ needs.build-android.outputs.signing_mode }}
+        run: |
+          set -euo pipefail
+
+          cd release-assets
+          sha256sum "SecondScreen-${RELEASE_TAG}.apk" "SecondScreenUsbSender-${RELEASE_TAG}-win-x64.zip" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+
+          NOTES_FILE="/tmp/release-notes.md"
+          if [ -f "release/RELEASE_NOTES_${RELEASE_TAG}.md" ]; then
+            cp "release/RELEASE_NOTES_${RELEASE_TAG}.md" "$NOTES_FILE"
+          else
+            {
+              echo "## SecondScreen ${RELEASE_TAG}"
+              echo ""
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+                -f tag_name="${RELEASE_TAG}" \
+                -q .body
+            } > "$NOTES_FILE"
+          fi
+
+          {
+            echo ""
+            echo "### Release Artifacts & SHA-256 Checksums"
+            echo '```text'
+            cat release-assets/SHA256SUMS.txt
+            echo '```'
+            if [ "$SIGNING_MODE" = "ephemeral_ci" ]; then
+              echo ""
+              echo "> **Note:** Signed with an ephemeral CI keystore (\`RELEASE_KEYSTORE_*\` repository secrets not yet configured). If upgrading over an APK signed with a different key, uninstall the previous version first."
+            fi
+          } >> "$NOTES_FILE"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.resolve-metadata.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.resolve-metadata.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          APK_FILE="release-assets/SecondScreen-${RELEASE_TAG}.apk"
+          ZIP_FILE="release-assets/SecondScreenUsbSender-${RELEASE_TAG}-win-x64.zip"
+          SUM_FILE="release-assets/SHA256SUMS.txt"
+          NOTES_FILE="/tmp/release-notes.md"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_FILE" "$ZIP_FILE" "$SUM_FILE" --clobber
+            gh release edit "$RELEASE_TAG" --title "SecondScreen ${RELEASE_TAG}" --notes-file "$NOTES_FILE"
+          elif [ "$IS_PRERELEASE" = "true" ]; then
+            gh release create "$RELEASE_TAG" \
+              "$APK_FILE" "$ZIP_FILE" "$SUM_FILE" \
+              --title "SecondScreen ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease
+          else
+            gh release create "$RELEASE_TAG" \
+              "$APK_FILE" "$ZIP_FILE" "$SUM_FILE" \
+              --title "SecondScreen ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE"
+          fi
