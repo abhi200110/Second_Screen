@@ -1,11 +1,15 @@
 package com.example.pad2display.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
+import com.example.pad2display.BuildConfig
+import com.example.pad2display.service.SecondScreenService
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -115,15 +119,23 @@ fun DeveloperScreen(
     val logListState = rememberLazyListState()
 
     // Real JVM Memory Metrics
-    val runtime = Runtime.getRuntime()
-    val usedMemoryMb = ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).toInt()
-    val totalAllocatedMb = (runtime.totalMemory() / (1024 * 1024)).toInt()
-    val maxHeapMb = (runtime.maxMemory() / (1024 * 1024)).toInt()
-    val mbsReceived = String.format(Locale.US, "%.2f", rtpStats.bytesReceived / (1024.0 * 1024.0))
+    val usedMemoryMb = androidx.compose.runtime.remember(rtpStats.packetsReceived / 10) {
+        val rt = Runtime.getRuntime()
+        ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
+    }
+    val totalAllocatedMb = androidx.compose.runtime.remember(rtpStats.packetsReceived / 10) {
+        (Runtime.getRuntime().totalMemory() / (1024 * 1024)).toInt()
+    }
+    val maxHeapMb = androidx.compose.runtime.remember {
+        (Runtime.getRuntime().maxMemory() / (1024 * 1024)).toInt()
+    }
+    val mbsReceived = androidx.compose.runtime.remember(rtpStats.bytesReceived) {
+        String.format(Locale.US, "%.2f", rtpStats.bytesReceived / (1024.0 * 1024.0))
+    }
 
-    LaunchedEffect(eventLogs.size) {
+    LaunchedEffect(eventLogs.firstOrNull()) {
         if (eventLogs.isNotEmpty()) {
-            logListState.animateScrollToItem(eventLogs.size - 1)
+            logListState.animateScrollToItem(0)
         }
     }
 
@@ -149,7 +161,14 @@ fun DeveloperScreen(
             eventLogs = eventLogs
         )
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("SecondScreen Diagnostics JSON", json))
+        val clip = ClipData.newPlainText("SecondScreen Diagnostics JSON", json).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+        }
+        clipboard?.setPrimaryClip(clip)
         Toast.makeText(context, "Diagnostics JSON copied & ready to share", Toast.LENGTH_SHORT).show()
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
@@ -808,10 +827,14 @@ private fun buildDiagnosticsJson(
             put("state", connectionState.name)
             put("mode", connectionMode.name)
             put("wfdBeaconActive", isWfdBeaconActive)
-            put("remoteAddress", rtspState.remoteAddress)
-            put("sessionId", rtspState.sessionId)
+            put("remoteAddress", if (BuildConfig.DEBUG) rtspState.remoteAddress else if (rtspState.remoteAddress == "None") "None" else "<redacted>")
+            put("sessionId", if (BuildConfig.DEBUG) rtspState.sessionId else if (rtspState.sessionId == "None") "None" else "<redacted>")
             put("reconnectAttempts", reconnectAttempts)
-            put("networkIp", networkIp ?: JSONObject.NULL)
+            put("networkIp", when {
+                networkIp == null -> JSONObject.NULL
+                BuildConfig.DEBUG -> networkIp
+                else -> "<redacted>"
+            })
             put("linkDownstreamKbps", networkLinkSpeed)
         })
         put("media", JSONObject().apply {
@@ -835,6 +858,6 @@ private fun buildDiagnosticsJson(
             put("usedMb", usedMemoryMb)
             put("maxHeapMb", maxHeapMb)
         })
-        put("recentLogs", JSONArray(eventLogs.takeLast(50)))
+        put("recentLogs", JSONArray(eventLogs.take(50).map { SecondScreenService.sanitizeLogMessage(it, BuildConfig.DEBUG) }))
     }.toString(2)
 }

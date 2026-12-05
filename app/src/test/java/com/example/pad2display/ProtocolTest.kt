@@ -519,6 +519,9 @@ class ProtocolTest {
 
             DatagramSocket().use { udp ->
                 val payload = ByteArray(200)
+                payload[0] = 0x80.toByte() // RFC 3550 V=2
+                payload[1] = 33.toByte()   // PT=33 (MPEG-TS)
+                payload[3] = 1             // Seq=1
                 udp.send(DatagramPacket(payload, payload.size, InetAddress.getByName("127.0.0.1"), port))
                 Thread.sleep(100)
                 assertEquals("Packet from mismatched sender IP must be dropped", 0, received.size)
@@ -943,6 +946,134 @@ class ProtocolTest {
             threwTruncated = true
         }
         assertTrue("Truncated SSU2 payload must throw", threwTruncated)
+    }
+
+    @Test
+    fun testVideoDecoderDoesNotMisidentifyAvcPFrameAsHevc() {
+        val decoder = VideoDecoder()
+        try {
+            val sps = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x67.toByte(), 0x42, 0x00, 0x1F)
+            val pps = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x68.toByte(), 0xCE.toByte(), 0x38)
+            val idr = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65.toByte(), 0x88.toByte())
+            val pFrame0x41 = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x41.toByte(), 0x9A.toByte(), 0x22)
+
+            decoder.decodeAccessUnit(sps + pps + idr, sps.size + pps.size + idr.size, 1000L)
+            decoder.decodeAccessUnit(pFrame0x41, pFrame0x41.size, 17666L)
+
+            assertEquals(com.example.pad2display.media.VideoCodecType.AVC, decoder.activeCodecType.value)
+            assertNotNull("SPS must not be wiped by 0x41 P-frame", decoder.cachedSps)
+            assertNotNull("PPS must not be wiped by 0x41 P-frame", decoder.cachedPps)
+        } finally {
+            decoder.release()
+        }
+    }
+
+    @Test
+    fun testRtpReceiverValidatesRfc3550HeadersAndRestartStability() {
+        val port = DatagramSocket(0).use { it.localPort }
+        val receiver = RtpReceiver(port = port)
+        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        receiver.expectedSenderIp = "127.0.0.1"
+        receiver.onDataPacket = { _, _, len -> delivered.add(len) }
+
+        try {
+            // Rapid restart cycle must not clobber the active socket via stale finally cleanup
+            receiver.start()
+            receiver.stop()
+            receiver.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue(receiver.stats.value.isRunning)
+
+            DatagramSocket().use { udp ->
+                // 1. Invalid version (V=0) must be ignored
+                val badVer = ByteArray(200)
+                badVer[1] = 33.toByte()
+                udp.send(DatagramPacket(badVer, badVer.size, InetAddress.getByName("127.0.0.1"), port))
+
+                // 2. Non-MP2T PT=96 must be ignored
+                val badPt = ByteArray(200)
+                badPt[0] = 0x80.toByte(); badPt[1] = 96.toByte(); badPt[3] = 2
+                udp.send(DatagramPacket(badPt, badPt.size, InetAddress.getByName("127.0.0.1"), port))
+
+                // 3. Valid RTP with CC=1 (16B header), P=1 (4B trailing pad), PT=33, Seq=10 -> 188B TS payload
+                val padded = ByteArray(16 + 188 + 4)
+                padded[0] = (0x80 or 0x20 or 0x01).toByte() // V=2, P=1, CC=1
+                padded[1] = 33.toByte()
+                padded[3] = 10
+                padded[padded.size - 1] = 4 // pad len
+                udp.send(DatagramPacket(padded, padded.size, InetAddress.getByName("127.0.0.1"), port))
+
+                // 4. Duplicate seq=10 must be dropped
+                udp.send(DatagramPacket(padded, padded.size, InetAddress.getByName("127.0.0.1"), port))
+
+                // 5. Next seq=11 (12B header + 188B TS) must be delivered
+                val nextPkt = ByteArray(12 + 188)
+                nextPkt[0] = 0x80.toByte(); nextPkt[1] = 33.toByte(); nextPkt[3] = 11
+                udp.send(DatagramPacket(nextPkt, nextPkt.size, InetAddress.getByName("127.0.0.1"), port))
+
+                val rxDeadline = System.currentTimeMillis() + 2500
+                while (delivered.size < 2 && System.currentTimeMillis() < rxDeadline) Thread.sleep(20)
+                Thread.sleep(80)
+                assertEquals(listOf(188, 188), delivered)
+            }
+        } finally {
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun testRtspServer501UnknownMethodAndSetupDisconnectSurvival() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            // 1. Unknown method -> 501 Not Implemented
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val out = sock.getOutputStream()
+                val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+                out.write("DESCRIBE rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 7\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val status = reader.readLine()
+                assertTrue("Unknown RTSP method must reply 501, got '$status'", status?.contains("501") == true)
+            }
+
+            // 2. Disconnect immediately after M5 trigger SETUP must not crash server; subsequent session must connect
+            Socket("127.0.0.1", port).use { sock ->
+                val body = "wfd_trigger_method: SETUP\r\n"
+                val out = sock.getOutputStream()
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 8\r\nContent-Length: ${body.length}\r\n\r\n$body").toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+            }
+            Thread.sleep(150)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val out = sock.getOutputStream()
+                val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+                out.write("OPTIONS * RTSP/1.0\r\nCSeq: 9\r\nRequire: org.wfa.wfd1.0\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val status = reader.readLine()
+                assertTrue("Server must still accept new connections cleanly, got '$status'", status?.contains("200 OK") == true)
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testReleaseLogSanitizationRedactsSensitiveTokens() {
+        val raw = "Connected Source='DESKTOP-MYPC' at 192.168.1.45:7236 / fe80::1a2b:3c4d%wlan0 ID=550e8400-e29b-41d4-a716-446655440000 Session ID: '1707142695'\nLine2"
+        val sanitized = com.example.pad2display.service.SecondScreenService.sanitizeLogMessage(raw, isDebug = false)
+        assertFalse(sanitized.contains("192.168.1.45"))
+        assertFalse(sanitized.contains("fe80::1a2b:3c4d"))
+        assertFalse(sanitized.contains("550e8400"))
+        assertFalse(sanitized.contains("1707142695"))
+        assertFalse(sanitized.contains("Line2"))
     }
 }
 

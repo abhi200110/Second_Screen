@@ -526,9 +526,8 @@ internal static class Program
 
         // M1 OPTIONS
         await sendRtsp($"OPTIONS * RTSP/1.0\r\nCSeq: {cseq++}\r\nRequire: org.wfa.wfd1.0\r\n\r\n", ct);
-        var m2 = await ReadUntilAsync(readRtspChunk, rxBuf, "OPTIONS * RTSP/1.0", ct);
-        var m2Cseq = ExtractCSeq(SliceAfterOrThrow(m2, "OPTIONS * RTSP/1.0", "M2 OPTIONS"));
-        rxBuf.Clear();
+        var m2 = await ReadRtspMessageMatchingAsync(readRtspChunk, rxBuf, m => m.StartsWith("OPTIONS * RTSP/1.0", StringComparison.Ordinal), "M2 OPTIONS", ct);
+        var m2Cseq = ExtractCSeq(m2);
 
         // M2 200 OK
         await sendRtsp(
@@ -536,10 +535,10 @@ internal static class Program
 
         // M3 GET_PARAMETER
         const string m3Body = "wfd_video_formats\r\nwfd_audio_codecs\r\nwfd_client_rtp_ports\r\nwfd_uibc_capability\r\n";
+        var m3Cseq = cseq++;
         await sendRtsp(
-            $"GET_PARAMETER rtsp://{localRtspIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq++}\r\nContent-Type: text/parameters\r\nContent-Length: {m3Body.Length}\r\n\r\n{m3Body}", ct);
-        var m3Resp = await ReadUntilAsync(readRtspChunk, rxBuf, "wfd_client_rtp_ports", ct);
-        rxBuf.Clear();
+            $"GET_PARAMETER rtsp://{localRtspIp}/wfd1.0 RTSP/1.0\r\nCSeq: {m3Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m3Body.Length}\r\n\r\n{m3Body}", ct);
+        var m3Resp = await ReadRtspMessageMatchingAsync(readRtspChunk, rxBuf, m => m.Contains("wfd_client_rtp_ports", StringComparison.Ordinal), "M3 Response", ct);
         Console.WriteLine($"[{transportLabel}] M3 capabilities exchanged with Android Sink.");
         if (!m3Resp.Contains("RTP/AVP/TCP", StringComparison.OrdinalIgnoreCase))
         {
@@ -555,26 +554,21 @@ internal static class Program
         var m4Cseq = cseq++;
         await sendRtsp(
             $"SET_PARAMETER rtsp://{localRtspIp}/wfd1.0 RTSP/1.0\r\nCSeq: {m4Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m4Body.Length}\r\n\r\n{m4Body}", ct);
-        await ReadUntilAsync(readRtspChunk, rxBuf, $"CSeq: {m4Cseq}", ct);
-        rxBuf.Clear();
+        await ReadRtspMessageMatchingAsync(readRtspChunk, rxBuf, m => m.Contains($"CSeq: {m4Cseq}", StringComparison.Ordinal), "M4 200 OK", ct);
 
         // M5 Trigger SETUP
         const string m5Body = "wfd_trigger_method: SETUP\r\n";
         var m5Cseq = cseq++;
         await sendRtsp(
             $"SET_PARAMETER rtsp://{localRtspIp}/wfd1.0 RTSP/1.0\r\nCSeq: {m5Cseq}\r\nContent-Type: text/parameters\r\nContent-Length: {m5Body.Length}\r\n\r\n{m5Body}", ct);
-        await ReadUntilAsync(readRtspChunk, rxBuf, "Transport:", ct);
-        await Task.Delay(50, ct);
-        var m6Cseq = ExtractCSeq(SliceAfterOrThrow(rxBuf.ToString(), "SETUP ", "M6 SETUP"));
-        rxBuf.Clear();
+        var m6Req = await ReadRtspMessageMatchingAsync(readRtspChunk, rxBuf, m => m.StartsWith("SETUP ", StringComparison.Ordinal), "M6 SETUP", ct);
+        var m6Cseq = ExtractCSeq(m6Req);
 
         // M6 200 OK
         await sendRtsp(
             $"RTSP/1.0 200 OK\r\nCSeq: {m6Cseq}\r\nSession: 88776655\r\nTransport: RTP/AVP/TCP;unicast;client_port={MediaPort};server_port={MediaPort}\r\n\r\n", ct);
-        await ReadUntilAsync(readRtspChunk, rxBuf, "PLAY ", ct);
-        await Task.Delay(50, ct);
-        var m7Cseq = ExtractCSeq(SliceAfterOrThrow(rxBuf.ToString(), "PLAY ", "M7 PLAY"));
-        rxBuf.Clear();
+        var m7Req = await ReadRtspMessageMatchingAsync(readRtspChunk, rxBuf, m => m.StartsWith("PLAY ", StringComparison.Ordinal), "M7 PLAY", ct);
+        var m7Cseq = ExtractCSeq(m7Req);
 
         // M7 200 OK
         await sendRtsp(
@@ -585,13 +579,14 @@ internal static class Program
 
         using var encoder = new MfH264Encoder(width, height, fps, bitrateBps);
         var muxer = new MpegTsMuxer();
+        using var streamStopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         var rtspPump = Task.Run(async () =>
         {
-            var incoming = new StringBuilder();
-            while (!ct.IsCancellationRequested)
+            var incoming = new StringBuilder(rxBuf.ToString());
+            while (!streamStopCts.IsCancellationRequested)
             {
-                var chunk = await readRtspChunk(ct);
+                var chunk = await readRtspChunk(streamStopCts.Token);
                 if (chunk == null) break;
                 incoming.Append(chunk);
                 if (incoming.Length > 128 * 1024)
@@ -605,16 +600,21 @@ internal static class Program
                     {
                         encoder.RequestKeyFrame();
                     }
-                    var reqCseq = ExtractCSeq(msg);
-                    if (msg.Contains("GET_PARAMETER", StringComparison.Ordinal) ||
-                        msg.Contains("SET_PARAMETER", StringComparison.Ordinal))
+                    if (msg.StartsWith("TEARDOWN ", StringComparison.OrdinalIgnoreCase))
                     {
+                        streamStopCts.Cancel();
+                        break;
+                    }
+                    if (msg.StartsWith("GET_PARAMETER ", StringComparison.OrdinalIgnoreCase) ||
+                        msg.StartsWith("SET_PARAMETER ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var reqCseq = ExtractCSeq(msg);
                         await sendRtsp(
-                            $"RTSP/1.0 200 OK\r\nCSeq: {reqCseq}\r\nSession: 88776655\r\n\r\n", ct);
+                            $"RTSP/1.0 200 OK\r\nCSeq: {reqCseq}\r\nSession: 88776655\r\n\r\n", streamStopCts.Token);
                     }
                 }
             }
-        }, ct);
+        }, streamStopCts.Token);
 
         var sw = Stopwatch.StartNew();
         var frameIntervalMs = 1000.0 / fps;
@@ -625,7 +625,7 @@ internal static class Program
 
         try
         {
-            while (!ct.IsCancellationRequested)
+            while (!streamStopCts.IsCancellationRequested)
             {
                 var frameStart = sw.Elapsed.TotalMilliseconds;
                 var nal = encoder.CaptureAndEncode(captureBounds);
@@ -634,7 +634,7 @@ internal static class Program
                     var includePsi = (frameCounter % Math.Max(15, fps / 2)) == 0;
                     var pts90k = (long)(sw.Elapsed.TotalSeconds * 90000.0);
                     var ts = muxer.MuxVideoFrame(nal, pts90k, includePsi);
-                    var sent = await sendTsBytes(ts, ct);
+                    var sent = await sendTsBytes(ts, streamStopCts.Token);
                     bytesSent += sent;
                     frameCounter++;
                 }
@@ -656,7 +656,7 @@ internal static class Program
                 var waitMs = (int)Math.Floor(frameIntervalMs - spent);
                 if (waitMs > 1)
                 {
-                    await Task.Delay(waitMs, ct);
+                    await Task.Delay(waitMs, streamStopCts.Token);
                 }
             }
         }
@@ -665,6 +665,7 @@ internal static class Program
             // Expected on disconnect/timeout; proceed to clean TEARDOWN
         }
 
+        streamStopCts.Cancel();
         try
         {
             await sendRtsp($"TEARDOWN rtsp://{localRtspIp}/wfd1.0 RTSP/1.0\r\nCSeq: {cseq++}\r\nSession: 88776655\r\n\r\n", CancellationToken.None);
@@ -679,32 +680,30 @@ internal static class Program
         Console.WriteLine($"[{transportLabel}] Wired USB session stopped cleanly.");
     }
 
-    private static async Task<string> ReadUntilAsync(
+    private static async Task<string> ReadRtspMessageMatchingAsync(
         Func<CancellationToken, Task<string?>> readChunk,
         StringBuilder rx,
-        string marker,
+        Func<string, bool> predicate,
+        string stage,
         CancellationToken ct)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (!rx.ToString().Contains(marker, StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+        while (DateTime.UtcNow < deadline)
         {
+            while (TryPopRtspMessage(rx, out var msg))
+            {
+                if (predicate(msg))
+                {
+                    return msg;
+                }
+            }
             using var sliceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             sliceCts.CancelAfter(TimeSpan.FromSeconds(5));
             var chunk = await readChunk(sliceCts.Token);
             if (chunk == null) break;
             rx.Append(chunk);
         }
-        return rx.ToString();
-    }
-
-    private static string SliceAfterOrThrow(string rtsp, string marker, string stage)
-    {
-        var idx = rtsp.IndexOf(marker, StringComparison.Ordinal);
-        if (idx < 0)
-        {
-            throw new InvalidOperationException($"Timed out waiting for {stage} marker '{marker}' from Android Sink.");
-        }
-        return rtsp[idx..];
+        throw new InvalidOperationException($"Timed out waiting for {stage} from Android Sink.");
     }
 
     private static bool TryPopRtspMessage(StringBuilder incoming, out string message)

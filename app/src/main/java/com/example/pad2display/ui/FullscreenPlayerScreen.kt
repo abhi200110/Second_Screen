@@ -66,12 +66,13 @@ import com.example.pad2display.uibc.GenericInputType
 import com.example.pad2display.uibc.TouchPointer
 import com.example.pad2display.uibc.UibcCoordinateTransformer
 import com.example.pad2display.uibc.UibcManager
-import com.example.pad2display.ui.components.StatusBadge
 import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import com.example.pad2display.uibc.UibcState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -106,6 +107,15 @@ fun FullscreenPlayerScreen(
     val coroutineScope = rememberCoroutineScope()
     val uibcState by (uibcManager?.state ?: remember { MutableStateFlow(UibcState()) }).collectAsState()
 
+    val currentIsTouchEnabled by rememberUpdatedState(isTouchEnabled)
+    val currentUibcManager by rememberUpdatedState(uibcManager)
+    val currentVideoFormat by rememberUpdatedState(videoFormat)
+    val currentSelectedResolution by rememberUpdatedState(selectedResolution)
+    val currentScaleMode by rememberUpdatedState(scaleMode)
+    val currentUibcState by rememberUpdatedState(uibcState)
+    val currentAttachSurface by rememberUpdatedState(onAttachSurface)
+    val currentDetachSurface by rememberUpdatedState(onDetachSurface)
+
     // Auto-hide controls overlay after 3.5 seconds of inactivity
     LaunchedEffect(showControls) {
         if (showControls) {
@@ -139,7 +149,7 @@ fun FullscreenPlayerScreen(
                     if (videoAspect > screenAspect) {
                         Modifier.wrapContentWidth(unbounded = true).fillMaxHeight().aspectRatio(videoAspect)
                     } else {
-                        Modifier.wrapContentWidth(unbounded = true).fillMaxWidth().aspectRatio(videoAspect)
+                        Modifier.wrapContentHeight(unbounded = true).fillMaxWidth().aspectRatio(videoAspect)
                     }
                 }
                 DisplayScaleMode.STRETCH -> {
@@ -158,17 +168,17 @@ fun FullscreenPlayerScreen(
                     }.apply {
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
-                                onAttachSurface(holder.surface)
+                                currentAttachSurface(holder.surface)
                             }
 
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                                 if (holder.surface.isValid) {
-                                    onAttachSurface(holder.surface)
+                                    currentAttachSurface(holder.surface)
                                 }
                             }
 
                             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                onDetachSurface()
+                                currentDetachSurface()
                             }
                         })
 
@@ -193,7 +203,8 @@ fun FullscreenPlayerScreen(
                                 return@setOnTouchListener true
                             }
 
-                            if (!isTouchEnabled || uibcManager == null || !uibcManager.isUibcConnected.value) {
+                            val mgr = currentUibcManager
+                            if (!currentIsTouchEnabled || mgr == null || !mgr.isUibcConnected.value) {
                                 if (event.action == MotionEvent.ACTION_UP) {
                                     view.performClick()
                                     showControls = !showControls
@@ -201,9 +212,13 @@ fun FullscreenPlayerScreen(
                                 return@setOnTouchListener true
                             }
 
-                            val videoW = videoFormat?.width ?: selectedResolution.nominalWidth
-                            val videoH = videoFormat?.height ?: selectedResolution.nominalHeight
-                            uibcManager.setVideoDimensions(videoW, videoH)
+                            val activeFmt = currentVideoFormat
+                            val activeRes = currentSelectedResolution
+                            val videoW = activeFmt?.width ?: activeRes.nominalWidth
+                            val videoH = activeFmt?.height ?: activeRes.nominalHeight
+                            val activeScale = currentScaleMode
+                            val activeUibc = currentUibcState
+                            mgr.setVideoDimensions(videoW, videoH)
 
                             val pointerCount = event.pointerCount.coerceIn(1, 10)
                             val pointers = (0 until pointerCount).map { i ->
@@ -214,7 +229,7 @@ fun FullscreenPlayerScreen(
                                     viewHeight = view.height,
                                     videoWidth = videoW,
                                     videoHeight = videoH,
-                                    scaleMode = scaleMode
+                                    scaleMode = activeScale
                                 )
                                 val toolType = event.getToolType(i)
                                 val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
@@ -253,22 +268,20 @@ fun FullscreenPlayerScreen(
                                     downY = event.y
 
                                     if (primary.isStylus) {
-                                        // Active stylus: Instant zero-latency stroke initiation with pressure
                                         isDragging = true
-                                        uibcManager.sendStylusEvent(primary, isDown = true, inRange = true)
+                                        mgr.sendStylusEvent(primary, isDown = true, inRange = true)
                                     } else {
                                         isDragging = false
-                                        // Long-press timer (550ms) for Windows Context Menu / Right-Click
                                         longPressJob?.cancel()
-                                        if (uibcState.isLongPressRightClickEnabled) {
+                                        if (activeUibc.isLongPressRightClickEnabled) {
                                             longPressJob = coroutineScope.launch {
                                                 kotlinx.coroutines.delay(550)
                                                 if (!isDragging) {
                                                     try {
                                                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                                     } catch (_: Exception) {}
-                                                    uibcManager.sendRightClick(currentNx, currentNy, primary.pointerId)
-                                                    isDragging = true // Mark as handled to suppress click on ACTION_UP
+                                                    mgr.sendRightClick(currentNx, currentNy, primary.pointerId)
+                                                    isDragging = true
                                                 }
                                             }
                                         }
@@ -277,18 +290,16 @@ fun FullscreenPlayerScreen(
 
                                 MotionEvent.ACTION_MOVE -> {
                                     if (primary.isStylus) {
-                                        // Active stylus: continuous stroke updates with pressure & tilt
-                                        uibcManager.sendStylusEvent(primary, isDown = true, inRange = true)
+                                        mgr.sendStylusEvent(primary, isDown = true, inRange = true)
                                     } else {
                                         val dist = kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
-                                        if (dist > 18.0) { // Drag slop
+                                        if (dist > 18.0) {
                                             longPressJob?.cancel()
                                             if (!isDragging) {
                                                 isDragging = true
-                                                // Press down to initiate Windows dragging / selection
-                                                uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, pointers)
+                                                mgr.sendTouchEvent(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN, pointers)
                                             }
-                                            uibcManager.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
+                                            mgr.sendTouchEvent(GenericInputType.MOUSE_MOVE_TOUCH_MOVE, pointers)
                                         }
                                     }
                                 }
@@ -296,14 +307,12 @@ fun FullscreenPlayerScreen(
                                 MotionEvent.ACTION_UP -> {
                                     longPressJob?.cancel()
                                     if (primary.isStylus) {
-                                        uibcManager.sendStylusEvent(primary, isDown = false, inRange = false)
+                                        mgr.sendStylusEvent(primary, isDown = false, inRange = false)
                                         isDragging = false
                                     } else if (isDragging) {
-                                        // End dragging
-                                        uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
+                                        mgr.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
                                         isDragging = false
                                     } else {
-                                        // Stationary tap!
                                         val tapDuration = System.currentTimeMillis() - downTime
                                         if (tapDuration < 450) {
                                             val now = System.currentTimeMillis()
@@ -315,19 +324,16 @@ fun FullscreenPlayerScreen(
 
                                             val isDoubleTap = timeSinceLastTap < 450 && distFromLastTap < 65.0
 
-                                            if (isDoubleTap && uibcState.isDoubleTapStabilizerEnabled) {
-                                                // Double-Tap: Snap coordinate to the previous tap (0px drift!) to beat Windows SM_CXDOUBLECLK
-                                                uibcManager.sendClick(lastTapNx, lastTapNy, isDouble = true, pointerId = primary.pointerId)
+                                            if (isDoubleTap && activeUibc.isDoubleTapStabilizerEnabled) {
+                                                mgr.sendClick(lastTapNx, lastTapNy, isDouble = true, pointerId = primary.pointerId)
                                                 lastTapTime = 0L
-                                            } else if (uibcState.isSmartDoubleClickEnabled) {
-                                                // Smart Double-Click: Single tap synthesizes double click to open desktop apps directly!
-                                                uibcManager.sendClick(currentNx, currentNy, isDouble = true, pointerId = primary.pointerId)
+                                            } else if (activeUibc.isSmartDoubleClickEnabled) {
+                                                mgr.sendClick(currentNx, currentNy, isDouble = true, pointerId = primary.pointerId)
                                                 lastTapTime = now
                                                 lastTapNx = currentNx
                                                 lastTapNy = currentNy
                                             } else {
-                                                // Standard single click
-                                                uibcManager.sendClick(currentNx, currentNy, isDouble = false, pointerId = primary.pointerId)
+                                                mgr.sendClick(currentNx, currentNy, isDouble = false, pointerId = primary.pointerId)
                                                 lastTapTime = now
                                                 lastTapNx = currentNx
                                                 lastTapNy = currentNy
@@ -339,7 +345,7 @@ fun FullscreenPlayerScreen(
                                 MotionEvent.ACTION_CANCEL -> {
                                     longPressJob?.cancel()
                                     if (isDragging) {
-                                        uibcManager.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
+                                        mgr.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
                                         isDragging = false
                                     }
                                 }
@@ -349,12 +355,15 @@ fun FullscreenPlayerScreen(
                         }
 
                         setOnHoverListener { hoverView, event ->
-                            if (isTouchEnabled && uibcManager != null) {
+                            val mgr = currentUibcManager
+                            if (currentIsTouchEnabled && mgr != null) {
                                 val toolType = event.getToolType(0)
                                 if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
-                                    val videoW = videoFormat?.width ?: selectedResolution.nominalWidth
-                                    val videoH = videoFormat?.height ?: selectedResolution.nominalHeight
-                                    uibcManager.setVideoDimensions(videoW, videoH)
+                                    val activeFmt = currentVideoFormat
+                                    val activeRes = currentSelectedResolution
+                                    val videoW = activeFmt?.width ?: activeRes.nominalWidth
+                                    val videoH = activeFmt?.height ?: activeRes.nominalHeight
+                                    mgr.setVideoDimensions(videoW, videoH)
                                     val (nx, ny) = UibcCoordinateTransformer.transform(
                                         touchX = event.x,
                                         touchY = event.y,
@@ -362,7 +371,7 @@ fun FullscreenPlayerScreen(
                                         viewHeight = hoverView.height,
                                         videoWidth = videoW,
                                         videoHeight = videoH,
-                                        scaleMode = scaleMode
+                                        scaleMode = currentScaleMode
                                     )
                                     val tiltRad = event.getAxisValue(MotionEvent.AXIS_TILT, 0)
                                     val orientRad = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, 0)
@@ -381,7 +390,7 @@ fun FullscreenPlayerScreen(
                                         isEraser = toolType == MotionEvent.TOOL_TYPE_ERASER,
                                         inRange = inRange
                                     )
-                                    uibcManager.sendStylusEvent(ptr, isDown = false, inRange = inRange)
+                                    mgr.sendStylusEvent(ptr, isDown = false, inRange = inRange)
                                     return@setOnHoverListener true
                                 }
                             }

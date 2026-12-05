@@ -133,7 +133,9 @@ object WfdShellHelper {
             Looper.loop()
         } catch (e: Throwable) {
             println("[WFD Shell Error] ${e.javaClass.simpleName}: ${e.message}")
-            e.printStackTrace()
+            if (com.example.pad2display.BuildConfig.DEBUG) {
+                e.printStackTrace()
+            }
         }
     }
 }

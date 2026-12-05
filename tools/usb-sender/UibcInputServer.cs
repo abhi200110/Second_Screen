@@ -22,6 +22,7 @@ internal sealed class UibcInputServer : IDisposable
     private TcpClient? _activeClient;
     private Task? _acceptTask;
     private bool _isLeftButtonDown;
+    private bool _isRightButtonDown;
     private long _eventsInjected;
 
     public long EventsInjected => Interlocked.Read(ref _eventsInjected);
@@ -120,9 +121,16 @@ internal sealed class UibcInputServer : IDisposable
 
     private void ReleaseLeftButtonIfPressedLocked()
     {
-        if (!_isLeftButtonDown) return;
-        _isLeftButtonDown = false;
-        SendMouseInput(0, 0, MOUSEEVENTF_LEFTUP);
+        if (_isLeftButtonDown)
+        {
+            _isLeftButtonDown = false;
+            SendMouseInput(0, 0, MOUSEEVENTF_LEFTUP);
+        }
+        if (_isRightButtonDown)
+        {
+            _isRightButtonDown = false;
+            SendMouseInput(0, 0, MOUSEEVENTF_RIGHTUP);
+        }
     }
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
@@ -193,6 +201,15 @@ internal sealed class UibcInputServer : IDisposable
 
             InjectAbsolutePointer(rawX / 32767.0, rawY / 32767.0, tipDown);
         }
+        else if (hidType == 2 && report.Length >= 6) // SingleTouch / Pen HID report
+        {
+            var status = report[1];
+            var tipDown = (status & 0x01) != 0;
+            var rawX = report[2] | (report[3] << 8);
+            var rawY = report[4] | (report[5] << 8);
+
+            InjectAbsolutePointer(rawX / 32767.0, rawY / 32767.0, tipDown);
+        }
         else if (hidType == 1 && report.Length >= 4) // Mouse HID report
         {
             var buttons = report[0];
@@ -236,11 +253,20 @@ internal sealed class UibcInputServer : IDisposable
 
     private void InjectMouseRelative(byte buttons, int dx, int dy)
     {
-        uint flags = MOUSEEVENTF_MOVE;
-        if ((buttons & 0x02) != 0) flags |= MOUSEEVENTF_RIGHTDOWN;
-        else if ((buttons & 0x02) == 0 && dx == 0 && dy == 0) flags |= MOUSEEVENTF_RIGHTUP;
         lock (_inputLock)
         {
+            uint flags = MOUSEEVENTF_MOVE;
+            var rightPressed = (buttons & 0x02) != 0;
+            if (rightPressed && !_isRightButtonDown)
+            {
+                flags |= MOUSEEVENTF_RIGHTDOWN;
+                _isRightButtonDown = true;
+            }
+            else if (!rightPressed && _isRightButtonDown)
+            {
+                flags |= MOUSEEVENTF_RIGHTUP;
+                _isRightButtonDown = false;
+            }
             SendMouseInput(dx, dy, flags);
         }
         Interlocked.Increment(ref _eventsInjected);
@@ -303,7 +329,6 @@ internal sealed class UibcInputServer : IDisposable
     {
         public uint type;
         public MOUSEINPUT mi;
-        private long _pad; // Matches largest union member (KEYBDINPUT/HARDWAREINPUT) on 64-bit Windows
     }
 
     [StructLayout(LayoutKind.Sequential)]

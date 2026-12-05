@@ -20,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,14 +49,14 @@ fun MainAppScaffold(
     modifier: Modifier = Modifier
 ) {
     // Current navigation tab (Lovable 5 tabs: Overview, Session, Mirror, Diagnostics, Settings)
-    var currentTab by remember { mutableStateOf(NavTab.OVERVIEW) }
-    var isFullscreenPlayerOpen by remember { mutableStateOf(false) }
+    var currentTab by rememberSaveable { mutableStateOf(NavTab.OVERVIEW) }
+    var isFullscreenPlayerOpen by rememberSaveable { mutableStateOf(false) }
 
     // Display scale mode & UI settings state
-    var scaleMode by remember { mutableStateOf(DisplayScaleMode.FIT) }
-    var isTouchEnabled by remember { mutableStateOf(true) }
-    var keepScreenAwake by remember { mutableStateOf(true) }
-    var isDeveloperModeEnabled by remember { mutableStateOf(BuildConfig.DEBUG) }
+    var scaleMode by rememberSaveable { mutableStateOf(DisplayScaleMode.FIT) }
+    var isTouchEnabled by rememberSaveable { mutableStateOf(true) }
+    var keepScreenAwake by rememberSaveable { mutableStateOf(true) }
+    var isDeveloperModeEnabled by rememberSaveable { mutableStateOf(BuildConfig.DEBUG) }
 
     // Service state flows
     val connectionState = service?.connectionState?.collectAsState()?.value ?: ConnectionState.DISCONNECTED

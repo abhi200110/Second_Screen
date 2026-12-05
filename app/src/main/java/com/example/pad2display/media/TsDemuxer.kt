@@ -40,6 +40,12 @@ class TsDemuxer(
 
     private var currentVideoPtsUs: Long = 0
     private var currentAudioPtsUs: Long = 0
+    private var lastVideoCc: Int = -1
+    private var lastAudioCc: Int = -1
+    private var seenNonZeroVideoCc: Boolean = false
+    private var seenNonZeroAudioCc: Boolean = false
+    private var discardingOversizedVideo: Boolean = false
+    private var pmtLocked: Boolean = false
 
     @Synchronized
     fun reset() {
@@ -52,6 +58,12 @@ class TsDemuxer(
         audioBuffer.reset()
         currentVideoPtsUs = 0
         currentAudioPtsUs = 0
+        lastVideoCc = -1
+        lastAudioCc = -1
+        seenNonZeroVideoCc = false
+        seenNonZeroAudioCc = false
+        discardingOversizedVideo = false
+        pmtLocked = false
     }
 
     /**
@@ -117,8 +129,8 @@ class TsDemuxer(
             return
         }
 
-        // 3. Fallback / Direct Auto-detection from PES Start Codes (00 00 01 <stream_id>):
-        if (payloadUnitStart && payloadLen >= 4) {
+        // 3. Fallback / Direct Auto-detection from PES Start Codes (00 00 01 <stream_id>) only when PMT hasn't locked PID:
+        if (!pmtLocked && payloadUnitStart && payloadLen >= 4) {
             val p0 = data[payloadStart].toInt() and 0xFF
             val p1 = data[payloadStart + 1].toInt() and 0xFF
             val p2 = data[payloadStart + 2].toInt() and 0xFF
@@ -126,43 +138,81 @@ class TsDemuxer(
 
             if (p0 == 0x00 && p1 == 0x00 && p2 == 0x01) {
                 // Video PES stream IDs: 0xE0..0xEF
-                if (streamId in 0xE0..0xEF) {
-                    if (videoPid != pid) {
-                        videoPid = pid
-                        if (BuildConfig.DEBUG) {
-                            Log.i("TsDemuxer", "Discovered Video Stream PID: 0x${pid.toString(16).uppercase()} ($pid)")
-                        }
+                if (streamId in 0xE0..0xEF && videoPid == -1) {
+                    videoPid = pid
+                    if (BuildConfig.DEBUG) {
+                        Log.i("TsDemuxer", "Discovered Video Stream PID: 0x${pid.toString(16).uppercase()} ($pid)")
                     }
                 }
                 // Audio PES stream IDs: 0xC0..0xDF (MPEG/AAC) or 0xBD (LPCM / Private Stream 1)
-                else if (streamId in 0xC0..0xDF || streamId == 0xBD) {
-                    if (audioPid != pid) {
-                        audioPid = pid
-                        isAudioAac = streamId != 0xBD
-                        if (BuildConfig.DEBUG) {
-                            Log.i("TsDemuxer", "Discovered Audio Stream PID: 0x${pid.toString(16).uppercase()} ($pid), streamId: 0x${streamId.toString(16).uppercase()}, isAac=$isAudioAac")
-                        }
+                else if ((streamId in 0xC0..0xDF || streamId == 0xBD) && audioPid == -1) {
+                    audioPid = pid
+                    isAudioAac = streamId != 0xBD
+                    if (BuildConfig.DEBUG) {
+                        Log.i("TsDemuxer", "Discovered Audio Stream PID: 0x${pid.toString(16).uppercase()} ($pid), streamId: 0x${streamId.toString(16).uppercase()}, isAac=$isAudioAac")
                     }
                 }
             }
         }
 
+        val cc = b3 and 0x0F
+
         // 4. Demux Video Stream
         if (pid == videoPid && videoPid != -1) {
+            if (cc != 0) seenNonZeroVideoCc = true
+            if (seenNonZeroVideoCc && !payloadUnitStart && lastVideoCc != -1) {
+                if (cc == lastVideoCc) return // Duplicate continuation packet
+                if (cc != ((lastVideoCc + 1) and 0x0F)) {
+                    // Lost TS continuation packet: discard half-assembled corrupted frame until next PUSI
+                    videoBuffer.reset()
+                    discardingOversizedVideo = true
+                }
+            }
+            lastVideoCc = cc
             processVideoPacket(data, payloadStart, payloadLen, packetEnd, payloadUnitStart)
             return
         }
 
         // 5. Demux Audio Stream
         if (pid == audioPid && audioPid != -1) {
+            if (cc != 0) seenNonZeroAudioCc = true
+            if (seenNonZeroAudioCc && !payloadUnitStart && lastAudioCc != -1 && cc == lastAudioCc) {
+                return // Duplicate continuation packet
+            }
+            lastAudioCc = cc
             processAudioPacket(data, payloadStart, payloadLen, packetEnd, payloadUnitStart)
             return
         }
     }
 
+    private fun parsePesPtsUs(data: ByteArray, pesStart: Int, pesHeaderDataLen: Int, packetEnd: Int, fallbackUs: Long): Long {
+        if (pesHeaderDataLen >= 5 && pesStart + 14 <= packetEnd) {
+            val ptsDtsFlags = (data[pesStart + 7].toInt() and 0xC0) ushr 6
+            if ((ptsDtsFlags and 0x02) != 0) {
+                val p0 = data[pesStart + 9].toLong() and 0xFF
+                val p1 = data[pesStart + 10].toLong() and 0xFF
+                val p2 = data[pesStart + 11].toLong() and 0xFF
+                val p3 = data[pesStart + 12].toLong() and 0xFF
+                val p4 = data[pesStart + 13].toLong() and 0xFF
+                val pts90k = ((p0 and 0x0E) shl 29) or
+                    (p1 shl 22) or
+                    ((p2 and 0xFE) shl 14) or
+                    (p3 shl 7) or
+                    ((p4 and 0xFE) ushr 1)
+                return (pts90k * 1000L) / 90L
+            }
+        }
+        return fallbackUs
+    }
+
     private fun processVideoPacket(data: ByteArray, payloadStart: Int, payloadLen: Int, packetEnd: Int, payloadUnitStart: Boolean) {
         if (payloadUnitStart) {
-            flushVideoFrame()
+            if (!discardingOversizedVideo) {
+                flushVideoFrame()
+            } else {
+                videoBuffer.reset()
+                discardingOversizedVideo = false
+            }
 
             // Parse PES header only if valid PES start code prefix (00 00 01) is present
             if (payloadLen >= 9 &&
@@ -173,17 +223,20 @@ class TsDemuxer(
                 val pesHeaderDataLen = data[payloadStart + 8].toInt() and 0xFF
                 val pesHeaderTotal = 9 + pesHeaderDataLen
 
-                // Monotonic local timestamp to prevent PTS jitter and clock drift stalls
-                currentVideoPtsUs = System.nanoTime() / 1000
+                currentVideoPtsUs = parsePesPtsUs(data, payloadStart, pesHeaderDataLen, packetEnd, System.nanoTime() / 1000)
 
                 val esStart = payloadStart + pesHeaderTotal
                 if (esStart < packetEnd) {
                     val esLen = packetEnd - esStart
-                    appendBounded(videoBuffer, data, esStart, esLen, MAX_VIDEO_FRAME_BYTES)
+                    if (!appendBounded(videoBuffer, data, esStart, esLen, MAX_VIDEO_FRAME_BYTES)) {
+                        discardingOversizedVideo = true
+                    }
                 }
             }
-        } else {
-            appendBounded(videoBuffer, data, payloadStart, payloadLen, MAX_VIDEO_FRAME_BYTES)
+        } else if (!discardingOversizedVideo) {
+            if (!appendBounded(videoBuffer, data, payloadStart, payloadLen, MAX_VIDEO_FRAME_BYTES)) {
+                discardingOversizedVideo = true
+            }
         }
     }
 
@@ -199,7 +252,7 @@ class TsDemuxer(
                 val pesHeaderDataLen = data[payloadStart + 8].toInt() and 0xFF
                 val pesHeaderTotal = 9 + pesHeaderDataLen
 
-                currentAudioPtsUs = System.nanoTime() / 1000
+                currentAudioPtsUs = parsePesPtsUs(data, payloadStart, pesHeaderDataLen, packetEnd, System.nanoTime() / 1000)
 
                 val esStart = payloadStart + pesHeaderTotal
                 if (esStart < packetEnd) {
@@ -218,16 +271,17 @@ class TsDemuxer(
         offset: Int,
         len: Int,
         maxBytes: Int
-    ) {
-        if (len <= 0) return
+    ): Boolean {
+        if (len <= 0) return true
         if (buffer.size() + len > maxBytes) {
             if (BuildConfig.DEBUG) {
                 Log.w("TsDemuxer", "Access unit exceeded $maxBytes bytes; dropping incomplete frame")
             }
             buffer.reset()
-            return
+            return false
         }
         buffer.write(data, offset, len)
+        return true
     }
 
     private fun flushVideoFrame() {
@@ -252,6 +306,7 @@ class TsDemuxer(
     private fun parsePat(data: ByteArray, offset: Int, length: Int, payloadUnitStart: Boolean) {
         var pos = offset
         if (payloadUnitStart && length > 0) {
+            if (pos >= offset + length) return
             val pointerField = data[pos].toInt() and 0xFF
             pos += 1 + pointerField
         }
@@ -260,7 +315,7 @@ class TsDemuxer(
         val tableId = data[pos].toInt() and 0xFF
         if (tableId != 0x00) return // Table ID must be 0x00 for PAT
 
-        val sectionLength = ((data[pos + 1].toInt() and 0x0F) shl 8) or (data[pos + 2].toInt() and 0xFF)
+        val sectionLength = (((data[pos + 1].toInt() and 0x0F) shl 8) or (data[pos + 2].toInt() and 0xFF)).coerceAtMost(1021)
         val sectionEnd = (pos + 3 + sectionLength).coerceAtMost(offset + length)
 
         // Skip table_id(1) + flags/section_length(2) + transport_stream_id(2) + version(1) + section_num(1) + last_section_num(1) = 8 bytes
@@ -287,6 +342,7 @@ class TsDemuxer(
     private fun parsePmt(data: ByteArray, offset: Int, length: Int, payloadUnitStart: Boolean) {
         var pos = offset
         if (payloadUnitStart && length > 0) {
+            if (pos >= offset + length) return
             val pointerField = data[pos].toInt() and 0xFF
             pos += 1 + pointerField
         }
@@ -295,7 +351,7 @@ class TsDemuxer(
         val tableId = data[pos].toInt() and 0xFF
         if (tableId != 0x02) return // Table ID must be 0x02 for PMT
 
-        val sectionLength = ((data[pos + 1].toInt() and 0x0F) shl 8) or (data[pos + 2].toInt() and 0xFF)
+        val sectionLength = (((data[pos + 1].toInt() and 0x0F) shl 8) or (data[pos + 2].toInt() and 0xFF)).coerceAtMost(1021)
         val sectionEnd = (pos + 3 + sectionLength).coerceAtMost(offset + length)
 
         val programInfoLength = ((data[pos + 10].toInt() and 0x0F) shl 8) or (data[pos + 11].toInt() and 0xFF)
@@ -309,6 +365,7 @@ class TsDemuxer(
             when (streamType) {
                 // H.264 / AVC video
                 0x1B -> {
+                    pmtLocked = true
                     if (videoPid != elementaryPid || isVideoHevc) {
                         videoPid = elementaryPid
                         isVideoHevc = false
@@ -320,6 +377,7 @@ class TsDemuxer(
                 }
                 // H.265 / HEVC video
                 0x24 -> {
+                    pmtLocked = true
                     if (videoPid != elementaryPid || !isVideoHevc) {
                         videoPid = elementaryPid
                         isVideoHevc = true
@@ -331,6 +389,7 @@ class TsDemuxer(
                 }
                 // AAC Audio (ADTS / LATM)
                 0x0F, 0x11 -> {
+                    pmtLocked = true
                     if (audioPid != elementaryPid) {
                         audioPid = elementaryPid
                         isAudioAac = true

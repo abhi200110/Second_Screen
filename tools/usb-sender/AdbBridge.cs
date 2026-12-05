@@ -51,52 +51,64 @@ internal static class AdbBridge
 
     public static void SetupUsbTunnels(string adbPath, string? serial, int rtspPort = 7236, int mediaPort = 19001, int uibcPort = 50000)
     {
-        var prefix = string.IsNullOrWhiteSpace(serial) ? string.Empty : $"-s {serial} ";
-        EnsureSuccess(adbPath, $"{prefix}forward tcp:{rtspPort} tcp:{rtspPort}");
-        EnsureSuccess(adbPath, $"{prefix}forward tcp:{mediaPort} tcp:{mediaPort}");
-        EnsureSuccess(adbPath, $"{prefix}reverse tcp:{uibcPort} tcp:{uibcPort}");
+        EnsureSuccess(adbPath, BuildAdbArgs(serial, "forward", $"tcp:{rtspPort}", $"tcp:{rtspPort}"));
+        EnsureSuccess(adbPath, BuildAdbArgs(serial, "forward", $"tcp:{mediaPort}", $"tcp:{mediaPort}"));
+        EnsureSuccess(adbPath, BuildAdbArgs(serial, "reverse", $"tcp:{uibcPort}", $"tcp:{uibcPort}"));
     }
 
     public static void RemoveUsbTunnels(string adbPath, string? serial, int rtspPort = 7236, int mediaPort = 19001, int uibcPort = 50000)
     {
-        var prefix = string.IsNullOrWhiteSpace(serial) ? string.Empty : $"-s {serial} ";
-        TryRunAdb(adbPath, $"{prefix}forward --remove tcp:{rtspPort}");
-        TryRunAdb(adbPath, $"{prefix}forward --remove tcp:{mediaPort}");
-        TryRunAdb(adbPath, $"{prefix}reverse --remove tcp:{uibcPort}");
+        TryRunAdb(adbPath, BuildAdbArgs(serial, "forward", "--remove", $"tcp:{rtspPort}"));
+        TryRunAdb(adbPath, BuildAdbArgs(serial, "forward", "--remove", $"tcp:{mediaPort}"));
+        TryRunAdb(adbPath, BuildAdbArgs(serial, "reverse", "--remove", $"tcp:{uibcPort}"));
     }
 
-    private static void EnsureSuccess(string adbPath, string args)
+    private static string[] BuildAdbArgs(string? serial, params string[] rest)
+    {
+        if (string.IsNullOrWhiteSpace(serial)) return rest;
+        var list = new string[2 + rest.Length];
+        list[0] = "-s";
+        list[1] = serial;
+        Array.Copy(rest, 0, list, 2, rest.Length);
+        return list;
+    }
+
+    private static void EnsureSuccess(string adbPath, string[] args)
     {
         var res = RunAdb(adbPath, args);
         if (res.ExitCode != 0)
         {
-            throw new InvalidOperationException($"adb {args} failed (exit {res.ExitCode}): {res.StdErr} {res.StdOut}".Trim());
+            throw new InvalidOperationException($"adb {string.Join(' ', args)} failed (exit {res.ExitCode}): {res.StdErr} {res.StdOut}".Trim());
         }
     }
 
-    private static void TryRunAdb(string adbPath, string args)
+    private static void TryRunAdb(string adbPath, string[] args)
     {
         try { RunAdb(adbPath, args); } catch { }
     }
 
-    private static (int ExitCode, string StdOut, string StdErr) RunAdb(string adbPath, string args)
+    private static (int ExitCode, string StdOut, string StdErr) RunAdb(string adbPath, params string[] args)
     {
-        using var proc = new Process
+        var psi = new ProcessStartInfo
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = adbPath,
-                Arguments = args,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            }
+            FileName = adbPath,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
         };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+
+        using var proc = new Process { StartInfo = psi };
         proc.Start();
-        var stdout = proc.StandardOutput.ReadToEnd();
-        var stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(5000);
-        return (proc.ExitCode, stdout, stderr);
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        if (!proc.WaitForExit(5000))
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            throw new TimeoutException($"adb timed out after 5000ms: {string.Join(' ', args)}");
+        }
+        Task.WaitAll(new Task[] { stdoutTask, stderrTask }, 1000);
+        return (proc.ExitCode, stdoutTask.Result, stderrTask.Result);
     }
 }

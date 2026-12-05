@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import com.example.pad2display.BuildConfig
 import com.example.pad2display.rtsp.DEFAULT_RTSP_PORT
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -194,7 +195,7 @@ class AoaAccessoryTransport(
         val list = try {
             mgr.accessoryList
         } catch (e: Exception) {
-            Log.w(TAG, "accessoryList query failed: ${e.message}")
+            if (BuildConfig.DEBUG) Log.w(TAG, "accessoryList query failed: ${e.message}")
             null
         } ?: return
 
@@ -368,6 +369,8 @@ class AoaAccessoryTransport(
             }
         } catch (e: EOFException) {
             onLog("AOA USB Accessory stream reached EOF")
+        } catch (_: InterruptedException) {
+            // Normal teardown via closeAccessoryLocked()
         } catch (e: IOException) {
             if (activePfd === ownerFd && !closing && !released.get()) {
                 onLog("AOA USB Accessory I/O closed: ${e.message}")
@@ -530,7 +533,7 @@ class AoaAccessoryTransport(
             }
             true
         } catch (e: IOException) {
-            Log.e(TAG, "Failed to start UIBC loopback bridge: ${e.message}")
+            if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start UIBC loopback bridge: ${e.message}")
             closeUibcBridge()
             false
         }
@@ -553,7 +556,7 @@ class AoaAccessoryTransport(
             try {
                 AoaMultiplexer.writeFrame(out, channel, payload, offset, length)
             } catch (e: IOException) {
-                Log.w(TAG, "AOA USB write failed on ch=${channel.toInt()}: ${e.message}")
+                if (BuildConfig.DEBUG) Log.w(TAG, "AOA USB write failed on ch=${channel.toInt()}: ${e.message}")
                 writeFailed = true
             }
         }

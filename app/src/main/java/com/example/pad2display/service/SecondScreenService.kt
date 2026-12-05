@@ -200,7 +200,9 @@ class SecondScreenService : Service() {
     // ------------------------------------------------------------------------
     override fun onCreate() {
         super.onCreate()
-        Log.i(TAG, "SecondScreenService onCreate: initializing core pipeline...")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "SecondScreenService onCreate: initializing core pipeline...")
+        }
         _instance.value = this
 
         createNotificationChannel()
@@ -217,7 +219,9 @@ class SecondScreenService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        Log.i(TAG, "onStartCommand received action: $action")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "onStartCommand received action: $action")
+        }
         when (action) {
             ACTION_START -> {
                 if (_isDiscoverable.value) {
@@ -250,7 +254,9 @@ class SecondScreenService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
-        Log.i(TAG, "SecondScreenService onDestroy: cleaning up resources...")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "SecondScreenService onDestroy: cleaning up resources...")
+        }
         _instance.value = null
         _connectionState.value = ConnectionState.DISCONNECTED
 
@@ -476,16 +482,22 @@ class SecondScreenService : Service() {
                 // Milestone 14: Network drop & auto-recovery with exponential backoff
                 if (_connectionState.value == ConnectionState.STREAMING || _connectionState.value == ConnectionState.INTERRUPTED) {
                     _connectionState.value = ConnectionState.INTERRUPTED
-                    val attempt = _reconnectAttempts.value
-                    val delayMs = NetworkMonitor.computeBackoffDelayMs(attempt)
-                    _reconnectAttempts.value = attempt + 1
-                    addLog("Stream interrupted unexpectedly. Triggering auto-recovery in ${delayMs / 1000}s (Attempt ${_reconnectAttempts.value})...")
-                    reconnectJob?.cancel()
-                    reconnectJob = serviceScope.launch {
-                        delay(delayMs)
-                        _connectionState.value = ConnectionState.RECONNECTING
-                        delay(500)
-                        restartActiveMode()
+                    if (_connectionMode.value != MirrorConnectionMode.WIRED_USB && !networkMonitor.status.value.isConnected) {
+                        addLog("Wi-Fi offline; awaiting network restoration before auto-recovery...")
+                        reconnectJob?.cancel()
+                        reconnectJob = null
+                    } else {
+                        val attempt = _reconnectAttempts.value
+                        val delayMs = NetworkMonitor.computeBackoffDelayMs(attempt)
+                        _reconnectAttempts.value = attempt + 1
+                        addLog("Stream interrupted unexpectedly. Triggering auto-recovery in ${delayMs / 1000}s (Attempt ${_reconnectAttempts.value})...")
+                        reconnectJob?.cancel()
+                        reconnectJob = serviceScope.launch {
+                            delay(delayMs)
+                            _connectionState.value = ConnectionState.RECONNECTING
+                            delay(500)
+                            restartActiveMode()
+                        }
                     }
                 } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
                     _connectionState.value = ConnectionState.DISCOVERING
@@ -556,6 +568,7 @@ class SecondScreenService : Service() {
                 } else {
                     addLog(">>> [MS-MICE] Source Ready received from '$friendlyName' ($sourceIp:$sourceRtspPort)! Connecting RTSP Client...")
                     activePeerIp = sourceIp
+                    rtspServer.expectedPeerIp = sourceIp
                     _connectionState.value = ConnectionState.CONNECTING
                     updateNotification()
                     rtspServer.connectAsClient(sourceIp, sourceRtspPort)
@@ -602,13 +615,17 @@ class SecondScreenService : Service() {
         // Track RTSP handshake state transitions
         serviceScope.launch {
             rtspServer.serverState.collect { rState ->
+                val cur = _connectionState.value
+                if (cur == ConnectionState.DISCONNECTED || cur == ConnectionState.INTERRUPTED) {
+                    return@collect
+                }
                 if (rState.isStreaming) {
-                    if (_connectionState.value != ConnectionState.STREAMING) {
+                    if (cur != ConnectionState.STREAMING) {
                         _connectionState.value = ConnectionState.STREAMING
                         updateNotification()
                     }
                 } else if (rState.isConnected) {
-                    if (_connectionState.value != ConnectionState.NEGOTIATING) {
+                    if (cur != ConnectionState.NEGOTIATING) {
                         _connectionState.value = ConnectionState.NEGOTIATING
                         updateNotification()
                     }
@@ -903,14 +920,7 @@ class SecondScreenService : Service() {
 
     fun addLog(msg: String) {
         val time = LocalTime.now().format(logTimeFormatter)
-        val safeMsg = if (BuildConfig.DEBUG) {
-            msg
-        } else {
-            // Redact IPv4/port pairs and truncate multi-line RTSP headers in release builds
-            msg.lineSequence().firstOrNull().orEmpty()
-                .replace(Regex("\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?\\b"), "<peer>")
-                .take(120)
-        }
+        val safeMsg = sanitizeLogMessage(msg, BuildConfig.DEBUG)
         val entry = "[$time] $safeMsg"
         _eventLogs.update { current -> listOf(entry) + current.take(49) }
         if (BuildConfig.DEBUG) {
@@ -1066,6 +1076,17 @@ class SecondScreenService : Service() {
                 action = ACTION_STOP
             }
             context.stopService(intent)
+        }
+
+        internal fun sanitizeLogMessage(msg: String, isDebug: Boolean): String {
+            if (isDebug) return msg
+            return msg.lineSequence().firstOrNull().orEmpty()
+                .replace(Regex("\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?\\b"), "<peer>")
+                .replace(Regex("\\b[0-9a-fA-F]{0,4}:[0-9a-fA-F:]+(?:%[\\w.-]+)?\\b"), "<peer>")
+                .replace(Regex("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", RegexOption.IGNORE_CASE), "<uuid>")
+                .replace(Regex("Session(?:\\s+ID)?:\\s*'[^']*'", RegexOption.IGNORE_CASE), "Session: '<redacted>'")
+                .replace(Regex("from\\s+'[^']*'", RegexOption.IGNORE_CASE), "from '<redacted>'")
+                .take(120)
         }
     }
 }

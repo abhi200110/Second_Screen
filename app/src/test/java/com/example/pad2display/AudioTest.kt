@@ -262,7 +262,19 @@ class AudioTest {
             capDemuxer.processRtpPayload(contPkt, 0, 188)
         }
         capDemuxer.processRtpPayload(initPkt, 0, 188)
-        assertTrue("Video frame size must remain bounded below cap", lastUnitLen in 0..TsDemuxer.MAX_VIDEO_FRAME_BYTES)
+        assertEquals("Oversized frame must be discarded until next PUSI without leaking truncated tail", -1, lastUnitLen)
+
+        // Verify valid frame immediately following an oversized drop still flushes cleanly
+        val smallPkt = initPkt.copyOf()
+        smallPkt[13] = 0x00; smallPkt[14] = 0x00; smallPkt[15] = 0x01; smallPkt[16] = 0x67
+        capDemuxer.processRtpPayload(smallPkt, 0, 188)
+        capDemuxer.processRtpPayload(initPkt, 0, 188)
+        assertTrue("Valid frame after oversized drop must flush cleanly", lastUnitLen in 1..188)
+
+        // Verify 9-byte CRC ADTS header parsing sets protectionAbsent = false
+        val adtsCrc = AdtsHeader.parse(byteArrayOf(0xFF.toByte(), 0xF0.toByte(), 0x4C, 0x80.toByte(), 0x01, 0x40.toByte(), 0xFC.toByte()), 0, 7)
+        assertNotNull(adtsCrc)
+        assertFalse("ADTS bit0=0 must set protectionAbsent=false (9-byte header)", adtsCrc!!.protectionAbsent)
     }
 
     @Test

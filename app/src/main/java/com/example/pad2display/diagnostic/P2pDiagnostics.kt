@@ -15,6 +15,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.IntentCompat
 import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,27 +103,29 @@ class P2pDiagnosticsController(private val context: Context) {
                     requestPeers()
                 }
 
+                @Suppress("DEPRECATION")
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
-                    val networkInfo = intent.getParcelableExtra<NetworkInfo>(WifiP2pManager.EXTRA_NETWORK_INFO)
+                    @Suppress("DEPRECATION")
+                    val networkInfo = IntentCompat.getParcelableExtra(intent, WifiP2pManager.EXTRA_NETWORK_INFO, NetworkInfo::class.java)
+                    @Suppress("DEPRECATION")
                     val isConnected = networkInfo?.isConnected == true
                     requestConnectionInfo()
                     requestGroupInfo()
                     if (isConnected) {
-                        configureWfdSink(true) { success, msg ->
+                        configureWfdSink(true) { _, msg ->
                             if (BuildConfig.DEBUG) {
                                 Log.e("P2pDiagnostics", "Re-applied WFD Sink to connected group: $msg")
                             }
                         }
                     }
+                    val summary = if (isConnected) "Connected (${networkInfo?.detailedState})" else "Disconnected"
                     updateState {
-                        copy(
-                            connectionInfoSummary = if (isConnected) "Connected (${networkInfo?.detailedState})" else "Disconnected"
-                        )
+                        copy(connectionInfoSummary = summary)
                     }
                 }
 
                 WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
-                    val thisDevice = intent.getParcelableExtra<WifiP2pDevice>(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE)
+                    val thisDevice = IntentCompat.getParcelableExtra(intent, WifiP2pManager.EXTRA_WIFI_P2P_DEVICE, WifiP2pDevice::class.java)
                     if (thisDevice != null) {
                         val wfdEnabled = inspectDeviceWfdEnabled(thisDevice)
                         updateState {
