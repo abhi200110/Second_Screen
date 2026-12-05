@@ -929,3 +929,15 @@ sequenceDiagram
   - **PENDING DEVICE TEST**: `OnePlus Pad 2 (4a0a11c1)` was not connected via USB at handoff; hardware audio/UIBC/streaming re-validation awaits cable attach.
 
 
+### Production Release v1.4.0: Wired USB Suite, Windows System Tray & Audit Hardening
+- **Version**: `1.4.0` (versionCode 5)
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.4.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.4.0)
+- **Artifacts**: `release/SecondScreen-v1.4.0.apk` + `release/SecondScreenUsbSender-win-x64/`
+- **Included Features & Fixes**:
+  - **Three-Mode Wired USB Transport (`WIRED_USB`)**: Driverless AOA 2.0 WinUSB (`SSU2` bulk endpoint muxer), Zero-ADB USB Tethering (RNDIS / CDC-NCM), and ADB USB Tunneling (`adb forward/reverse`), with strict loopback/subnet peer admission and clean `TEARDOWN` recovery.
+  - **Windows `.NET 10` Companion & System Tray Auto-Connector (`tools/usb-sender/`)**: DXGI + Media Foundation H.264 encoder with `SSU2`/MPEG-TS framing, reverse UIBC touch/stylus/mouse `SendInput` (x64 `40`-byte `INPUT` struct), and background `NotifyIcon` tray watcher (`--tray`) with **Run at Windows Sign-In**.
+  - **Comprehensive Audit Remediation & Hardening**: Fixed H.264 `0x41` P-frame false HEVC detection, `RtspServer` M6 async crash/session preemption/`CSeq` serialization, `RtpReceiver` RFC 3550 validation, `AudioPlayer` multi-ADTS/4B LPCM framing & worker join teardown, `FullscreenPlayerScreen`/`MirrorScreen` live scaling & `rememberUpdatedState`, release log/JSON redaction, and Gradle `8.14.8` wrapper with SHA-256 verification.
+
+
+
