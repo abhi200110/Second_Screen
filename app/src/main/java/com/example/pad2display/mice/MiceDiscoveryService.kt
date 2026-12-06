@@ -95,15 +95,18 @@ class MiceDiscoveryService(
             return
         }
 
-        // Acquire MulticastLock to ensure mDNS packets are processed even with Wi-Fi power saving
-        try {
-            multicastLock = wifiManager.createMulticastLock("Pad2MiceMulticastLock").apply {
-                setReferenceCounted(false)
-                acquire()
+        // On API < 33, acquire app-level MulticastLock so NsdManager receives mDNS queries reliably.
+        // On API 33+, NsdService manages the multicast lock itself; holding a duplicate lock wastes Wi-Fi battery.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            try {
+                multicastLock = wifiManager.createMulticastLock("Pad2MiceMulticastLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                log("Acquired Wi-Fi MulticastLock (API < 33)")
+            } catch (e: Exception) {
+                log("Warning: Failed to acquire MulticastLock: ${e.message}")
             }
-            log("Acquired Wi-Fi MulticastLock")
-        } catch (e: Exception) {
-            log("Warning: Failed to acquire MulticastLock: ${e.message}")
         }
 
         _discoveryState.value = _discoveryState.value.copy(

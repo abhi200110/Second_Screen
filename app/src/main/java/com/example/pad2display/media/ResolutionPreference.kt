@@ -11,7 +11,7 @@ package com.example.pad2display.media
  *     nativeType: 0 = CEA, 1 = VESA, 2 = HH
  * - Byte 1: 00 (Reserved)
  * - Byte 2: H.264 Profile (01 = CBP, 02 = CHP)
- * - Byte 3: H.264 Level (01 = Level 3.1, 02 = Level 3.2, 07 = Level 5.2 for 3K/4K)
+ * - Byte 3: H.264 Level bitmask (01 = 3.1, 02 = 3.2, 04 = 4.0, 08 = 4.1, 10 = 4.2; 1f = 3.1..4.2 for 1080p60/1200p60)
  * - Field 4: CEA 32-bit resolution mask
  * - Field 5: VESA 32-bit resolution mask
  * - Field 6: HH 32-bit resolution mask
@@ -41,8 +41,8 @@ enum class ResolutionPreference(
         title = "1080p 60fps (Full HD)",
         subtitle = "1920x1080 • Standard 16:9 • Sharp, fast & reliable",
         badge = "RECOMMENDED",
-        // Native: CEA Index 8 (1920x1080 p60) -> 0x40. CEA: 1080p60 + 1080p30 (0x180). VESA: 0. HH: 0.
-        wfdVideoFormats = "wfd_video_formats: 40 00 02 02 00000180 00000000 00000000 00 0000 0000 00 none none\r\n",
+        // Native: CEA Index 8 (1920x1080 p60) -> 0x40. Profile CHP (02), Level 3.1..4.2 (1f). CEA: 1080p60 + 1080p30 (0x180).
+        wfdVideoFormats = "wfd_video_formats: 40 00 02 1f 00000180 00000000 00000000 00 0000 0000 00 none none\r\n",
         nominalWidth = 1920,
         nominalHeight = 1080
     ),
@@ -51,8 +51,8 @@ enum class ResolutionPreference(
         title = "1200p 60fps (16:10 WUXGA)",
         subtitle = "1920x1200 • 16:10 ratio • Reduced letterboxing on 7:5 tablet screen",
         badge = "TABLET 16:10",
-        // Native: VESA Index 29 (1920x1200 p60) -> (29 << 3) | 1 = 0xe9. VESA: bit 29 + 28 (0x30000000). CEA: 1080p fallback.
-        wfdVideoFormats = "wfd_video_formats: e9 00 02 02 00000180 30000000 00000000 00 0000 0000 00 none none\r\n",
+        // Native: VESA Index 29 (1920x1200 p60) -> (29 << 3) | 1 = 0xe9. Level 3.1..4.2 (1f). VESA: bit 29 + 28 (0x30000000). CEA: 1080p fallback.
+        wfdVideoFormats = "wfd_video_formats: e9 00 02 1f 00000180 30000000 00000000 00 0000 0000 00 none none\r\n",
         nominalWidth = 1920,
         nominalHeight = 1200
     ),
@@ -62,7 +62,7 @@ enum class ResolutionPreference(
         subtitle = "1280x720 • Lower bandwidth • Optimal for weak Wi-Fi / fast gaming",
         badge = "LOW LATENCY",
         // Native: CEA Index 6 (1280x720 p60) -> (6 << 3) | 0 = 0x30. CEA: 720p60 + 720p30 (0x060). VESA: 0.
-        wfdVideoFormats = "wfd_video_formats: 30 00 02 02 00000060 00000000 00000000 00 0000 0000 00 none none\r\n",
+        wfdVideoFormats = "wfd_video_formats: 30 00 02 0f 00000060 00000000 00000000 00 0000 0000 00 none none\r\n",
         nominalWidth = 1280,
         nominalHeight = 720
     ),
@@ -71,8 +71,8 @@ enum class ResolutionPreference(
         title = "Auto / Multi-Resolution",
         subtitle = "Advertises 1080p, 1200p, 720p • Selectable in Windows Display Settings",
         badge = "FLEXIBLE",
-        // Native: CEA Index 8 (1920x1080 p60) -> 0x40. CEA: 1080p, 720p, 480p. VESA: 1200p.
-        wfdVideoFormats = "wfd_video_formats: 40 00 02 02 000001ef 30000000 00000000 00 0000 0000 00 none none\r\n",
+        // Native: CEA Index 8 (1920x1080 p60) -> 0x40. Level 3.1..4.2 (1f). CEA: 1080p, 720p, 480p. VESA: 1200p.
+        wfdVideoFormats = "wfd_video_formats: 40 00 02 1f 000001ef 30000000 00000000 00 0000 0000 00 none none\r\n",
         nominalWidth = 1920,
         nominalHeight = 1080
     )
