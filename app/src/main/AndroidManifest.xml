@@ -17,6 +17,9 @@
     <!-- Multicast Lock: Needed for mDNS / DNS-SD reception in MS-MICE mode -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
+    <!-- Wake Lock: Required by Android WifiManager.WifiLock (WIFI_MODE_FULL_LOW_LATENCY) while wireless streaming -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Legacy Location Permissions (API <= 32): Android 12 and earlier require Fine and Coarse Location for P2P discovery -->
     <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
