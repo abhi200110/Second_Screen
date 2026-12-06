@@ -950,6 +950,16 @@ sequenceDiagram
   - **`build-windows`**: Publishes `SecondScreenUsbSender` for `win-x64` (`net10.0-windows`), bundles `secondscreen-aoa.inf` and `README.md`, and compresses `SecondScreenUsbSender-<tag>-win-x64.zip`.
   - **`publish-release`** (`permissions: contents: write`): Generates `SHA256SUMS.txt` and release notes (using `release/RELEASE_NOTES_<tag>.md` or GitHub generated notes), and idempotently creates or updates the GitHub Release via `gh release create` / `gh release upload --clobber`.
 - **Wrapper Permissions**: Marked `gradlew` executable (`100755`) in Git index for Linux CI runners.
+- **GitHub Release Status**: `v1.4.0` published via GitHub Actions `workflow_dispatch` ([run 47510409720](https://github.com/abhi200110/Second_Screen/actions/runs/47510409720)) with `SecondScreen-v1.4.0.apk`, `SecondScreenUsbSender-v1.4.0-win-x64.zip`, and `SHA256SUMS.txt` attached.
+
+### Hardware & Integration Validation (`v1.4.0` on Physical OnePlus Pad 2)
+- **Device**: `OnePlus Pad 2` (`OPD2403`, serial `4a0a11c1`), Android `16`, Build `OPD2403_16.0.5.1302(EX01)`
+- **Regression Suite**: `./gradlew.bat test lint --no-daemon` (`71` release unit tests, `0` failures, `0` skipped; `lint` pass) and `dotnet build tools/usb-sender/SecondScreenUsbSender.csproj -c Release` (`0` warnings, `0` errors).
+- **Release APK Startup & UI (`com.example.pad2display`)**: `SecondScreenService` foreground active (`foregroundId=1001`); verified navigation across `Overview`, `Session`, `Mirror`, and `Settings` tabs and `Wi-Fi Router (MS-MICE)` / `Direct 802.11 P2P` / `Wired USB` mode switches with zero `FATAL` or `AndroidRuntime` crashes.
+- **Wireless `[MS-MICE]` Over Wi-Fi (`192.168.0.197`)**: Verified `MdnsAdvertiser.wlan0` registration (`_display._tcp` & `_miracast._tcp` on port `7250` with `wfd_ctrl_port=7236` and `container_id`) and executed full `SOURCE_READY` (`0x01`) -> reverse RTSP TCP connect -> `M1` -> `M2` -> `M3` -> `M4` -> `M5` -> `M6` (`Session: 98765432`) -> `M7` -> sink `SET_PARAMETER wfd_idr_request` -> `M16` Keep-Alive -> `TEARDOWN` handshake.
+- **Wired USB & UIBC (`ADB` Tunnel + `--tray`)**: Verified `1920x1080 @ 60 FPS` (`367` frames, reconnect `242` frames, `--tray --mode auto` `226` frames) and `3000x2120 @ 60 FPS` (`158` frames), confirming simultaneous `ESTABLISHED` sockets on `:7236` (RTSP), `:19001` (Media), and `:50000` (UIBC reverse TCP), plus `SurfaceView` `NATIVE_WINDOW_API_MEDIA` (`api:3`) attach/detach and `BufferPoolAccessor2.0` (`425/430` recycle/alloc).
+- **Workspace Cleanup**: Added `release/` and `*.idsig` to [`.gitignore`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.gitignore) (`fix/ignore-release-artifacts`).
+- **Pending Interactive-Only Checks**: Live desktop DXGI visual rendering & speaker audio playback (background shell sessions see invalid DXGI handle), live Windows `Win + K` casting session, and AOA 2.0 WinUSB (`VID_18D1&PID_2D00`) INF binding.
 
 
 
