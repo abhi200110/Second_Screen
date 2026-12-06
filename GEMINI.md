@@ -970,13 +970,14 @@ sequenceDiagram
   - Skipped redundant app `MulticastLock` on API 33+ (where `NsdService` already manages it) and stopped mDNS advertising during active wireless `STREAMING`.
   - Replaced `VideoDecoder` `inputQueue.poll(20ms)` busy-waiting (50 wakeups/sec) with interruptible `runInterruptible { inputQueue.take() }`.
   - Paced watchdog polling (`2s` active streaming / `5s` idle), throttled notification updates to `10s`, and fixed smooth `roundToInt()` FPS updates.
-- **Wireless Stability, True 60 FPS & Resync (`ResolutionPreference.kt`, `RtpReceiver.kt`, `VideoDecoder.kt`, `RtspServer.kt`)**:
-  - Added `WifiManager.WIFI_MODE_FULL_LOW_LATENCY` lock acquired strictly during active wireless streaming and released immediately on teardown/stop.
+- **Wireless Stability, True 60 FPS & Resync (`ResolutionPreference.kt`, `RtpReceiver.kt`, `VideoDecoder.kt`, `RtspServer.kt`, `AndroidManifest.xml`)**:
+  - Added `<uses-permission android:name="android.permission.WAKE_LOCK" />` (`fix/wifi-lock-wake-permission`) and `WifiManager.WIFI_MODE_FULL_LOW_LATENCY` lock acquired strictly during active wireless streaming and released immediately on teardown/stop.
   - Elevated `RtpReceiver` receive buffer to `6 MB`, set `trafficClass = 0xB8` (DSCP EF), and elevated UDP thread priority (`THREAD_PRIORITY_URGENT_DISPLAY`).
   - Upgraded WFD H.264 level bitmask to `1f` (Levels 3.1–4.2) for `FHD_1080P`, `WUXGA_1200P`, and `AUTO_MULTI` (`0f` for `HD_720P`), persisted chosen `ResolutionPreference` in `SharedPreferences`, added `KEY_PRIORITY = 0` + `KEY_OPERATING_RATE = 120` hints, tightened decoder queue cap to `24` frames with `awaitingKeyframe` IDR resync, and increased RTSP `soTimeout` to `45s`.
 - **Verification**:
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`73` release unit tests, `0` failures, `0` skipped; `lint` pass).
   - Verified live on `OnePlus Pad 2 (4a0a11c1)`: zero duplicate `Pad2MiceMulticastLock` entries on Android 16, `MS-MICE` M3 `wfd_video_formats: 40 00 02 1f ...` (`[MS-MICE E2E PASS]`), `Exit` notification PendingIntent present, and `cmd activity stack remove` (`onTaskRemoved`) confirmed zero remaining services, ports (`:7236`/`:7250`), mDNS advertisers, or notifications.
+  - **Live Wi-Fi 1080p60 RTP Test**: Streamed `590` Media Foundation H.264 frames (`766` RTP PT=33 UDP packets over Wi-Fi `:19000`); `dumpsys wifi` verified `WifiLock{SecondScreen:WirelessStreamLock type=4}` (`Current operation mode: 4`) actively held mid-stream and completely released on `TEARDOWN`; mDNS advertising paused mid-stream and restored on standby; `c2.qti.avc.decoder` decoded `1920x1088` with `discardFps=0`.
 
 
 
