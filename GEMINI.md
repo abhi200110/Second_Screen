@@ -961,6 +961,23 @@ sequenceDiagram
 - **Workspace Cleanup**: Added `release/` and `*.idsig` to [`.gitignore`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.gitignore) (`fix/ignore-release-artifacts`).
 - **Pending Interactive-Only Checks**: Live desktop DXGI visual rendering & speaker audio playback (background shell sessions see invalid DXGI handle), live Windows `Win + K` casting session, and AOA 2.0 WinUSB (`VID_18D1&PID_2D00`) INF binding.
 
+### Wireless Stability, FPS/Resolution, Battery & App-Close Lifecycle (`feature/wireless-stability-battery-lifecycle`)
+- **Clean App-Close Shutdown ([`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
+  - Switched `onStartCommand` to `START_NOT_STICKY` and implemented `onTaskRemoved(rootIntent)` + `shutdownService()`, tearing down mDNS advertising, MICE/RTSP/RTP/TCP/AOA sockets, `MediaCodec`, and `AudioPlayer`, releasing all locks, removing notification (`STOP_FOREGROUND_REMOVE`), and calling `stopSelf()` so closing the app stops everything immediately.
+  - Added an **Exit** action (`ACTION_STOP`) to the persistent notification.
+- **Zero-Wasted-Battery Optimizations ([`MainActivity.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/MainActivity.kt), [`MiceDiscoveryService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/mice/MiceDiscoveryService.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt), [`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt))**:
+  - Restricted `WifiP2pManager.discoverPeers()` 40s scans strictly to visible foreground + `ConnectionState.DISCOVERING`, eliminating off-channel 802.11 scans during active Wi-Fi Direct streaming and idle backgrounding.
+  - Skipped redundant app `MulticastLock` on API 33+ (where `NsdService` already manages it) and stopped mDNS advertising during active wireless `STREAMING`.
+  - Replaced `VideoDecoder` `inputQueue.poll(20ms)` busy-waiting (50 wakeups/sec) with interruptible `runInterruptible { inputQueue.take() }`.
+  - Paced watchdog polling (`2s` active streaming / `5s` idle), throttled notification updates to `10s`, and fixed smooth `roundToInt()` FPS updates.
+- **Wireless Stability, True 60 FPS & Resync (`ResolutionPreference.kt`, `RtpReceiver.kt`, `VideoDecoder.kt`, `RtspServer.kt`)**:
+  - Added `WifiManager.WIFI_MODE_FULL_LOW_LATENCY` lock acquired strictly during active wireless streaming and released immediately on teardown/stop.
+  - Elevated `RtpReceiver` receive buffer to `6 MB`, set `trafficClass = 0xB8` (DSCP EF), and elevated UDP thread priority (`THREAD_PRIORITY_URGENT_DISPLAY`).
+  - Upgraded WFD H.264 level bitmask to `1f` (Levels 3.1–4.2) for `FHD_1080P`, `WUXGA_1200P`, and `AUTO_MULTI` (`0f` for `HD_720P`), persisted chosen `ResolutionPreference` in `SharedPreferences`, added `KEY_PRIORITY = 0` + `KEY_OPERATING_RATE = 120` hints, tightened decoder queue cap to `24` frames with `awaitingKeyframe` IDR resync, and increased RTSP `soTimeout` to `45s`.
+- **Verification**:
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`73` release unit tests, `0` failures, `0` skipped; `lint` pass).
+  - Verified live on `OnePlus Pad 2 (4a0a11c1)`: zero duplicate `Pad2MiceMulticastLock` entries on Android 16, `MS-MICE` M3 `wfd_video_formats: 40 00 02 1f ...` (`[MS-MICE E2E PASS]`), `Exit` notification PendingIntent present, and `cmd activity stack remove` (`onTaskRemoved`) confirmed zero remaining services, ports (`:7236`/`:7250`), mDNS advertisers, or notifications.
+
 
 
 

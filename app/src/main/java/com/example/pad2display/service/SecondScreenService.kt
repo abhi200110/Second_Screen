@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -18,6 +19,7 @@ import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.content.edit
 import com.example.pad2display.BuildConfig
 import com.example.pad2display.MainActivity
 import com.example.pad2display.R
@@ -55,6 +57,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val TAG = "SecondScreenService"
 
@@ -190,10 +193,15 @@ class SecondScreenService : Service() {
     private var lastRenderSurface: Surface? = null
     @Volatile
     private var audioStartedForSession = false
+    @Volatile
+    private var shutdownRequested = false
+    private var watchdogJob: Job? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var lastPacketsReceived = 0L
     private var lastFramesRendered = 0L
     private var stallCheckSeconds = 0
     private var decoderStallSeconds = 0
+    private var lastNotificationUpdateMs = 0L
 
     // ------------------------------------------------------------------------
     // Lifecycle
@@ -204,6 +212,8 @@ class SecondScreenService : Service() {
             Log.i(TAG, "SecondScreenService onCreate: initializing core pipeline...")
         }
         _instance.value = this
+        shutdownRequested = false
+        _resolutionPreference.value = loadSavedResolutionPreference()
 
         createNotificationChannel()
         initPipeline()
@@ -224,12 +234,14 @@ class SecondScreenService : Service() {
         }
         when (action) {
             ACTION_START -> {
-                if (_isDiscoverable.value) {
+                shutdownRequested = false
+                if (_isDiscoverable.value && _connectionState.value == ConnectionState.DISCONNECTED) {
                     restartActiveMode()
                 }
                 aoaTransport.scanConnectedAccessory()
             }
             ACTION_USB_ACCESSORY_ATTACHED -> {
+                shutdownRequested = false
                 val accessory = intent?.let {
                     IntentCompat.getParcelableExtra(it, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
                 }
@@ -244,11 +256,39 @@ class SecondScreenService : Service() {
                 disconnectSession()
             }
             ACTION_STOP -> {
-                addLog("Stop service requested")
-                stopSelf()
+                addLog("Stop service requested — shutting down SecondScreen")
+                shutdownService()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        addLog("App closed by user — stopping SecondScreen service and releasing radios")
+        shutdownService()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    /**
+     * Cleanly shuts down all listeners, sockets, Wi-Fi locks, decoders, and stops the foreground service
+     * so closing/swiping the app stops all background battery usage immediately.
+     */
+    @Synchronized
+    fun shutdownService() {
+        if (shutdownRequested) return
+        shutdownRequested = true
+        _isDiscoverable.value = false
+        _connectionState.value = ConnectionState.DISCONNECTED
+        reconnectJob?.cancel()
+        reconnectJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        updateWifiLock(false)
+        try { miceDiscovery.stopAdvertising() } catch (_: Exception) {}
+        try { miceServer.stop() } catch (_: Exception) {}
+        resetActiveMediaPipeline(stopRtspServer = true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -257,8 +297,12 @@ class SecondScreenService : Service() {
         if (BuildConfig.DEBUG) {
             Log.i(TAG, "SecondScreenService onDestroy: cleaning up resources...")
         }
+        shutdownRequested = true
         _instance.value = null
         _connectionState.value = ConnectionState.DISCONNECTED
+        watchdogJob?.cancel()
+        watchdogJob = null
+        updateWifiLock(false)
 
         try {
             miceDiscovery.release()
@@ -308,6 +352,7 @@ class SecondScreenService : Service() {
                     addLog("Wi-Fi lost — ignored while Wired USB mode is active")
                 } else {
                     addLog("Wi-Fi network connection lost! Marking session INTERRUPTED...")
+                    updateWifiLock(false)
                     if (_connectionState.value == ConnectionState.STREAMING) {
                         _connectionState.value = ConnectionState.INTERRUPTED
                         try { uibcManager.disconnect() } catch (_: Exception) {}
@@ -318,13 +363,13 @@ class SecondScreenService : Service() {
                     } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
                         _connectionState.value = ConnectionState.INTERRUPTED
                     }
-                    updateNotification()
+                    updateNotification(force = true)
                 }
             }
 
             onNetworkRestored = { newIp ->
                 addLog("Wi-Fi restored (${newIp ?: "Active"}). Checking recovery state...")
-                if (_connectionState.value == ConnectionState.INTERRUPTED || _connectionState.value == ConnectionState.RECONNECTING) {
+                if (!shutdownRequested && (_connectionState.value == ConnectionState.INTERRUPTED || _connectionState.value == ConnectionState.RECONNECTING)) {
                     reconnectJob?.cancel()
                     reconnectJob = serviceScope.launch {
                         delay(500)
@@ -461,13 +506,16 @@ class SecondScreenService : Service() {
                     tcpMediaReceiver.start()
                     audioPlayer.stop()
                 } else {
+                    // Wireless mode: acquire low-latency Wi-Fi lock and pause idle mDNS advertising to maximize RTP airtime & save battery
                     tcpMediaReceiver.stop()
+                    try { miceDiscovery.stopAdvertising() } catch (_: Exception) {}
+                    updateWifiLock(true)
                     rtpReceiver.expectedSenderIp = remoteIp
                     rtpReceiver.start()
                     audioPlayer.start()
                 }
                 _connectionState.value = ConnectionState.STREAMING
-                updateNotification()
+                updateNotification(force = true)
 
                 // Request initial IDR keyframe after short delay so SurfaceView can finish attaching
                 serviceScope.launch {
@@ -477,32 +525,37 @@ class SecondScreenService : Service() {
             },
             onStreamStopped = {
                 addLog("Media stream stopped. Resetting media receiver and decoder...")
+                updateWifiLock(false)
                 resetActiveMediaPipeline(stopRtspServer = false)
 
-                // Milestone 14: Network drop & auto-recovery with exponential backoff
-                if (_connectionState.value == ConnectionState.STREAMING || _connectionState.value == ConnectionState.INTERRUPTED) {
-                    _connectionState.value = ConnectionState.INTERRUPTED
-                    if (_connectionMode.value != MirrorConnectionMode.WIRED_USB && !networkMonitor.status.value.isConnected) {
-                        addLog("Wi-Fi offline; awaiting network restoration before auto-recovery...")
-                        reconnectJob?.cancel()
-                        reconnectJob = null
-                    } else {
-                        val attempt = _reconnectAttempts.value
-                        val delayMs = NetworkMonitor.computeBackoffDelayMs(attempt)
-                        _reconnectAttempts.value = attempt + 1
-                        addLog("Stream interrupted unexpectedly. Triggering auto-recovery in ${delayMs / 1000}s (Attempt ${_reconnectAttempts.value})...")
-                        reconnectJob?.cancel()
-                        reconnectJob = serviceScope.launch {
-                            delay(delayMs)
-                            _connectionState.value = ConnectionState.RECONNECTING
-                            delay(500)
-                            restartActiveMode()
+                if (shutdownRequested) {
+                    _connectionState.value = ConnectionState.DISCONNECTED
+                } else {
+                    // Milestone 14: Network drop & auto-recovery with exponential backoff
+                    if (_connectionState.value == ConnectionState.STREAMING || _connectionState.value == ConnectionState.INTERRUPTED) {
+                        _connectionState.value = ConnectionState.INTERRUPTED
+                        if (_connectionMode.value != MirrorConnectionMode.WIRED_USB && !networkMonitor.status.value.isConnected) {
+                            addLog("Wi-Fi offline; awaiting network restoration before auto-recovery...")
+                            reconnectJob?.cancel()
+                            reconnectJob = null
+                        } else {
+                            val attempt = _reconnectAttempts.value
+                            val delayMs = NetworkMonitor.computeBackoffDelayMs(attempt)
+                            _reconnectAttempts.value = attempt + 1
+                            addLog("Stream interrupted unexpectedly. Triggering auto-recovery in ${delayMs / 1000}s (Attempt ${_reconnectAttempts.value})...")
+                            reconnectJob?.cancel()
+                            reconnectJob = serviceScope.launch {
+                                delay(delayMs)
+                                _connectionState.value = ConnectionState.RECONNECTING
+                                delay(500)
+                                restartActiveMode()
+                            }
                         }
+                    } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
+                        _connectionState.value = ConnectionState.DISCOVERING
                     }
-                } else if (_connectionState.value != ConnectionState.DISCONNECTED) {
-                    _connectionState.value = ConnectionState.DISCOVERING
+                    updateNotification(force = true)
                 }
-                updateNotification()
             },
             onLog = { logMsg ->
                 addLog(logMsg)
@@ -535,15 +588,20 @@ class SecondScreenService : Service() {
             }
             onCleanTeardown = {
                 addLog("Media stream ended cleanly (RTSP TEARDOWN). Returning to standby...")
+                updateWifiLock(false)
                 reconnectJob?.cancel()
                 reconnectJob = null
                 _reconnectAttempts.value = 0
                 resetActiveMediaPipeline(stopRtspServer = false)
-                _connectionState.value = if (_isDiscoverable.value) ConnectionState.DISCOVERING else ConnectionState.DISCONNECTED
-                if (_isDiscoverable.value) {
-                    restartActiveMode()
+                if (shutdownRequested) {
+                    _connectionState.value = ConnectionState.DISCONNECTED
                 } else {
-                    updateNotification()
+                    _connectionState.value = if (_isDiscoverable.value) ConnectionState.DISCOVERING else ConnectionState.DISCONNECTED
+                    if (_isDiscoverable.value) {
+                        restartActiveMode()
+                    } else {
+                        updateNotification(force = true)
+                    }
                 }
             }
         }
@@ -636,14 +694,23 @@ class SecondScreenService : Service() {
 
     /**
      * Long-session stability watchdog (Milestone 9.5):
-     * - Periodically refreshes notification with live bitrate and resolution
+     * - Adaptive pacing: 2s while actively streaming or checking USB tether, 5s when idle/standby
      * - Detects stalled RTP packet flow and initiates recovery
+     * - Throttles notification refreshes to once every 10s to minimize SystemUI wakeups
      */
     private fun startWatchdog() {
-        serviceScope.launch {
-            while (isActive) {
-                delay(2000)
-                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB) {
+        watchdogJob?.cancel()
+        watchdogJob = serviceScope.launch {
+            while (isActive && !shutdownRequested) {
+                val isStreamingNow = _connectionState.value == ConnectionState.STREAMING
+                val pollDelayMs = when {
+                    isStreamingNow -> 2000L
+                    _connectionMode.value == MirrorConnectionMode.WIRED_USB && _isDiscoverable.value -> 2500L
+                    else -> 5000L
+                }
+                delay(pollDelayMs)
+
+                if (_connectionMode.value == MirrorConnectionMode.WIRED_USB && _isDiscoverable.value) {
                     refreshUsbTetherIp()
                 }
                 if (_connectionState.value == ConnectionState.STREAMING) {
@@ -677,17 +744,17 @@ class SecondScreenService : Service() {
                         decoderStallSeconds = 0
                     }
 
-                    val fps = ((currentRendered - lastFramesRendered) / 2).toInt().coerceAtLeast(0)
-                    if (fps > 0) {
-                        _renderFps.value = fps
-                    }
+                    val fps = ((currentRendered - lastFramesRendered) / 2f).roundToInt().coerceAtLeast(0)
+                    _renderFps.value = fps
 
                     lastPacketsReceived = currentPackets
                     lastFramesRendered = currentRendered
-                    updateNotification()
+                    updateNotification(force = false)
                 } else {
                     stallCheckSeconds = 0
                     decoderStallSeconds = 0
+                    lastPacketsReceived = 0L
+                    lastFramesRendered = 0L
                 }
             }
         }
@@ -768,12 +835,53 @@ class SecondScreenService : Service() {
     }
 
     /**
-     * Update target resolution preference for RTSP capability exchange
+     * Update target resolution preference for RTSP capability exchange and persist across restarts.
      */
     fun setResolutionPreference(res: ResolutionPreference) {
         _resolutionPreference.value = res
         rtspServer.resolutionPreference = res
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putString(KEY_RESOLUTION_PREF, res.name)
+        }
         addLog("Resolution preference set to: ${res.title}")
+    }
+
+    private fun loadSavedResolutionPreference(): ResolutionPreference {
+        val savedName = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_RESOLUTION_PREF, null)
+        return ResolutionPreference.entries.firstOrNull { it.name == savedName }
+            ?: ResolutionPreference.FHD_1080P
+    }
+
+    @Synchronized
+    private fun updateWifiLock(active: Boolean) {
+        if (active) {
+            if (wifiLock?.isHeld == true) return
+            try {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "SecondScreen:WirelessStreamLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                addLog("Acquired Wi-Fi Low-Latency lock for wireless streaming")
+            } catch (e: Exception) {
+                addLog("Notice: Could not acquire Wi-Fi lock: ${e.message}")
+            }
+        } else {
+            try {
+                if (wifiLock?.isHeld == true) {
+                    wifiLock?.release()
+                    addLog("Released Wi-Fi Low-Latency lock")
+                }
+            } catch (_: Exception) {}
+            wifiLock = null
+        }
     }
 
     /**
@@ -977,7 +1085,13 @@ class SecondScreenService : Service() {
         }
     }
 
-    private fun updateNotification() {
+    private fun updateNotification(force: Boolean = true) {
+        if (shutdownRequested) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNotificationUpdateMs < 10_000L) {
+            return
+        }
+        lastNotificationUpdateMs = now
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.notify(NOTIFICATION_ID, buildNotification())
     }
@@ -1028,6 +1142,15 @@ class SecondScreenService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val stopIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, SecondScreenService::class.java).apply {
+                action = ACTION_STOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
@@ -1040,6 +1163,7 @@ class SecondScreenService : Service() {
         if (state == ConnectionState.STREAMING) {
             builder.addAction(R.drawable.ic_notification_cast, "Disconnect", disconnectIntent)
         }
+        builder.addAction(R.drawable.ic_notification_cast, "Exit", stopIntent)
 
         return builder.build()
     }
@@ -1047,6 +1171,8 @@ class SecondScreenService : Service() {
     companion object {
         const val NOTIFICATION_ID = 1001
         const val CHANNEL_ID = "channel_second_screen_service"
+        private const val PREFS_NAME = "secondscreen_prefs"
+        private const val KEY_RESOLUTION_PREF = "resolution_preference"
 
         const val ACTION_START = "com.example.pad2display.action.START"
         const val ACTION_USB_ACCESSORY_ATTACHED = "com.example.pad2display.action.USB_ACCESSORY_ATTACHED"

@@ -1,5 +1,6 @@
 package com.example.pad2display.media
 
+import android.os.Process
 import android.util.Log
 import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.CancellationException
@@ -64,7 +65,10 @@ class RtpReceiver(
         val s = DatagramSocket(null)
         try {
             s.reuseAddress = true
-            s.receiveBufferSize = 4 * 1024 * 1024 // 4 MB receive buffer to prevent packet drops
+            s.receiveBufferSize = 6 * 1024 * 1024 // 6 MB receive buffer to prevent packet drops on 5 GHz bursts
+            try {
+                s.trafficClass = 0xB8 // DSCP EF (46) expedited forwarding priority
+            } catch (_: Exception) {}
             s.bind(InetSocketAddress("0.0.0.0", port))
         } catch (e: Exception) {
             try { s.close() } catch (_: Exception) {}
@@ -81,6 +85,9 @@ class RtpReceiver(
         }
 
         receiveJob = scope.launch {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            } catch (_: Throwable) {}
             var totalPackets = 0L
             var totalBytes = 0L
             var windowBytes = 0L

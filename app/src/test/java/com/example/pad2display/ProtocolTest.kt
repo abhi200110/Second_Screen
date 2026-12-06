@@ -1075,5 +1075,53 @@ class ProtocolTest {
         assertFalse(sanitized.contains("1707142695"))
         assertFalse(sanitized.contains("Line2"))
     }
+
+    @Test
+    fun testResolutionPresetsIncludeLevel42For60Fps() {
+        val sixtyFpsPresets = listOf(
+            ResolutionPreference.FHD_1080P,
+            ResolutionPreference.WUXGA_1200P,
+            ResolutionPreference.AUTO_MULTI
+        )
+        for (preset in sixtyFpsPresets) {
+            val tokens = preset.wfdVideoFormats.substringAfter(":").trim().split(" ")
+            val levelMask = tokens[3].toInt(16)
+            assertTrue("${preset.name} must advertise H.264 Level 4.2 bit (0x10)", (levelMask and 0x10) != 0)
+        }
+    }
+
+    @Test
+    fun testVideoDecoderQueueOverflowAwaitsAndResyncsOnIdr() {
+        val decoder = VideoDecoder()
+        var keyframeRequests = 0
+        decoder.onRequestKeyframe = { keyframeRequests++ }
+        try {
+            val pFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x41, 0x9A.toByte(), 0x22)
+            // Fill queue to cap (24 frames)
+            for (i in 0 until 24) {
+                decoder.decodeAccessUnit(pFrame, pFrame.size, i * 16_666L)
+            }
+            assertFalse(decoder.isAwaitingKeyframeForTest)
+            assertEquals(24, decoder.queuedFrameCountForTest)
+
+            // 25th P-frame triggers overflow drop, clears stale backlog, requests IDR, and awaits keyframe
+            decoder.decodeAccessUnit(pFrame, pFrame.size, 24 * 16_666L)
+            assertTrue(decoder.isAwaitingKeyframeForTest)
+            assertEquals(0, decoder.queuedFrameCountForTest)
+            assertEquals(1, keyframeRequests)
+
+            // Subsequent P-frame while awaiting keyframe is skipped cleanly
+            decoder.decodeAccessUnit(pFrame, pFrame.size, 25 * 16_666L)
+            assertEquals(0, decoder.queuedFrameCountForTest)
+
+            // IDR frame clears awaitingKeyframe and queues cleanly
+            val idrFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte(), 0x84.toByte())
+            decoder.decodeAccessUnit(idrFrame, idrFrame.size, 26 * 16_666L)
+            assertFalse(decoder.isAwaitingKeyframeForTest)
+            assertEquals(1, decoder.queuedFrameCountForTest)
+        } finally {
+            decoder.release()
+        }
+    }
 }
 

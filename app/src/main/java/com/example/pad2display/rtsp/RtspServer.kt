@@ -566,7 +566,7 @@ class RtspServer(
 
         try {
             socket.tcpNoDelay = true
-            socket.soTimeout = 30000 // 30-second timeout for keep-alive/inactivity detection
+            socket.soTimeout = 45000 // 45-second timeout (4x 10s keep-alive interval) prevents transient Wi-Fi drop outs
             val input = BufferedInputStream(socket.getInputStream())
             val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
             activeWriter = writer
