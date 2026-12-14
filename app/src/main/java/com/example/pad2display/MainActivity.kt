@@ -78,32 +78,41 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Only scan P2P peers when visible in foreground, Discoverable is ON, Direct P2P mode is active,
-                // and strictly while DISCOVERING (never run off-channel 802.11 scans during active streaming!).
+                // Keep passive P2P Listen mode + WFD verification active whenever Direct P2P + Discoverable + DISCOVERING.
+                // Run active 40s discoverPeers() scans only while Activity is in foreground to avoid idle radio drain
+                // and immediately stop both listen & scan during CONNECTING / NEGOTIATING / STREAMING.
                 LaunchedEffect(activeMode, isDiscoverableEnabled, connectionState, isActivityStarted, service) {
-                    if (isActivityStarted &&
-                        isDiscoverableEnabled &&
+                    if (isDiscoverableEnabled &&
                         activeMode == MirrorConnectionMode.DIRECT_P2P &&
                         connectionState == ConnectionState.DISCOVERING
                     ) {
                         p2pController.configureWfdSink(true) { _, msg ->
                             service?.addLog("WFD Sink: $msg")
                         }
-                        p2pController.startDiscovery { _, msg ->
-                            service?.addLog("P2P Discovery: $msg")
+                        p2pController.startListening { _, msg ->
+                            service?.addLog("P2P Listen: $msg")
                         }
-                        p2pController.refreshDiagnostics()
-                        while (true) {
-                            delay(40000)
-                            p2pController.startDiscovery { success, msg ->
-                                if (!success && !msg.contains("BUSY", ignoreCase = true)) {
-                                    service?.addLog("P2P Discovery Refresh: $msg")
-                                }
+                        if (isActivityStarted) {
+                            p2pController.startDiscovery { _, msg ->
+                                service?.addLog("P2P Discovery: $msg")
                             }
+                            p2pController.refreshDiagnostics()
+                            while (true) {
+                                delay(40000)
+                                p2pController.startDiscovery { success, msg ->
+                                    if (!success && !msg.contains("BUSY", ignoreCase = true)) {
+                                        service?.addLog("P2P Discovery Refresh: $msg")
+                                    }
+                                }
+                                p2pController.refreshDiagnostics()
+                            }
+                        } else {
+                            p2pController.stopDiscovery { _, _ -> }
                             p2pController.refreshDiagnostics()
                         }
                     } else {
                         p2pController.stopDiscovery { _, _ -> }
+                        p2pController.stopListening { _, _ -> }
                         if (!isDiscoverableEnabled || activeMode != MirrorConnectionMode.DIRECT_P2P) {
                             p2pController.configureWfdSink(false) { _, _ -> }
                         }
@@ -150,7 +159,7 @@ class MainActivity : ComponentActivity() {
                 MainAppScaffold(
                     service = service,
                     isWfdBeaconActive = p2pData.isWfdBeaconActive,
-                    isP2pDiscoveryActive = p2pData.isDiscoveryActive,
+                    isP2pDiscoveryActive = p2pData.isDiscoveryActive || p2pData.isListenActive,
                     onToggleDiscoverable = { enabled ->
                         service?.setDiscoverable(enabled)
                         if (enabled) {
@@ -164,6 +173,7 @@ class MainActivity : ComponentActivity() {
                             }
                         } else {
                             p2pController.stopDiscovery { _, _ -> }
+                            p2pController.stopListening { _, _ -> }
                             p2pController.removeP2pGroup { _, _ -> }
                             p2pController.configureWfdSink(false) { _, _ -> }
                         }
@@ -174,6 +184,9 @@ class MainActivity : ComponentActivity() {
                         if (activeMode == MirrorConnectionMode.DIRECT_P2P) {
                             p2pController.configureWfdSink(true) { _, msg ->
                                 service?.addLog("WFD Sink: $msg")
+                            }
+                            p2pController.startListening { _, msg ->
+                                service?.addLog("P2P Listen: $msg")
                             }
                             p2pController.forceRestartDiscovery { _, msg ->
                                 service?.addLog("Make Discoverable (P2P): $msg")
@@ -216,6 +229,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         p2pController.stopDiscovery { _, _ -> }
+        p2pController.stopListening { _, _ -> }
         p2pController.unregisterReceiver()
     }
 }

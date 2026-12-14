@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.NetworkInfo
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
@@ -35,7 +36,9 @@ data class P2pDiagnosticData(
     val connectionInfoSummary: String,
     val groupInfoSummary: String,
     val wfdFrameworkInspection: WfdFrameworkInspectionData,
-    val isWfdBeaconActive: Boolean = false
+    val isWfdBeaconActive: Boolean = false,
+    val isListenActive: Boolean = false,
+    val isLocationEnabled: Boolean = true
 )
 
 data class P2pPeerData(
@@ -186,6 +189,55 @@ class P2pDiagnosticsController(private val context: Context) {
             } catch (_: Exception) {}
             isReceiverRegistered = false
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startListening(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            onResult(false, "P2P Listen mode requires Android 13+ (API 33)")
+            return
+        }
+        val ch = channel ?: return onResult(false, "Channel is null")
+        val mgr = p2pManager ?: return onResult(false, "WifiP2pManager is unavailable")
+        try {
+            mgr.startListening(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    updateState { copy(isListenActive = true) }
+                    onResult(true, "Wi-Fi P2P Listen mode active on social channel")
+                }
+
+                override fun onFailure(reasonCode: Int) {
+                    updateState { copy(isListenActive = false) }
+                    onResult(false, "Listen mode failed: ${getFailureReason(reasonCode)} (code $reasonCode)")
+                }
+            })
+        } catch (e: SecurityException) {
+            updateState { copy(isListenActive = false) }
+            onResult(false, "Listen permission missing: ${e.message}")
+        } catch (e: Exception) {
+            updateState { copy(isListenActive = false) }
+            onResult(false, "Listen exception: ${e.message}")
+        }
+    }
+
+    fun stopListening(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        val ch = channel ?: return onResult(false, "Channel is null")
+        val mgr = p2pManager ?: return onResult(false, "WifiP2pManager is unavailable")
+        try {
+            mgr.stopListening(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    updateState { copy(isListenActive = false) }
+                    onResult(true, "Wi-Fi P2P Listen mode stopped")
+                }
+
+                override fun onFailure(reasonCode: Int) {
+                    onResult(false, "Stop listen failed: ${getFailureReason(reasonCode)}")
+                }
+            })
+        } catch (_: Exception) {}
     }
 
     @SuppressLint("MissingPermission")
@@ -349,10 +401,29 @@ class P2pDiagnosticsController(private val context: Context) {
                 } catch (_: Exception) {}
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val ch = channel
+            if (ch != null) {
+                try {
+                    p2pManager?.getListenState(ch, context.mainExecutor) { listenState ->
+                        updateState {
+                            copy(isListenActive = listenState == WifiP2pManager.WIFI_P2P_LISTEN_STARTED)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val locEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm?.isLocationEnabled == true
+        } else {
+            true
+        }
         updateState {
             copy(
                 hasWifiDirectFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT),
                 isP2pManagerAvailable = p2pManager != null,
+                isLocationEnabled = locEnabled,
                 wfdFrameworkInspection = inspectWfdFramework()
             )
         }
@@ -467,6 +538,7 @@ class P2pDiagnosticsController(private val context: Context) {
     /**
      * Configure this device as a WFD Primary Sink via WifiP2pManager.setWfdInfo reflection.
      */
+    @SuppressLint("MissingPermission")
     fun configureWfdSink(enable: Boolean, onResult: (Boolean, String) -> Unit) {
         val ch = channel ?: return onResult(false, "P2P Channel is null")
         val mgr = p2pManager ?: return onResult(false, "WifiP2pManager is null")
@@ -550,9 +622,31 @@ class P2pDiagnosticsController(private val context: Context) {
         } catch (e: Exception) {
             val rootCause = e.cause ?: e
             if (rootCause is SecurityException && rootCause.message?.contains("Wifi Display", ignoreCase = true) == true) {
-                // android.permission.CONFIGURE_WIFI_DISPLAY is signature-level on Android 8+
-                // The privileged Shell Helper (UID 2000) handles this via app_process / ADB
-                onResult(true, "WFD Sink beacon managed via privileged Shell helper (UID 2000)")
+                // android.permission.CONFIGURE_WIFI_DISPLAY is signature-level on Android 8+.
+                // Verify real device wfdInfo rather than assuming WfdShellHelper (UID 2000) is active.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        mgr.requestDeviceInfo(ch) { device ->
+                            val realEnabled = device?.let { inspectDeviceWfdEnabled(it) } == true
+                            updateState { copy(isWfdBeaconActive = realEnabled) }
+                            if (!enable) {
+                                onResult(true, "WFD Sink disabled in app")
+                            } else if (realEnabled) {
+                                onResult(true, "WFD Sink beacon active via Shell helper (UID 2000)")
+                            } else {
+                                onResult(
+                                    false,
+                                    "WFD IE inactive (requires UID 2000 Shell helper). Run tools/enable-wfd-p2p.ps1 or use Wi-Fi Router (MS-MICE)."
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {
+                        updateState { copy(isWfdBeaconActive = false) }
+                        onResult(false, "WFD IE inactive (requires UID 2000 Shell helper)")
+                    }
+                } else {
+                    onResult(false, "WFD IE requires CONFIGURE_WIFI_DISPLAY (UID 2000 Shell helper)")
+                }
             } else {
                 onResult(false, "Reflection: ${rootCause.javaClass.simpleName} - ${rootCause.message}")
             }
