@@ -119,3 +119,67 @@ data class VideoFormatInfo(
     val displayString: String
         get() = "${width}x${height} ($ratioLabel)"
 }
+
+/**
+ * Milestone 14 performance/latency profile controlling VideoDecoder queue depth
+ * and MS-WFDPE max bitrate advertisement.
+ */
+enum class LatencyProfile(
+    val title: String,
+    val shortLabel: String,
+    val description: String,
+    val maxQueueFrames: Int,
+    val maxBitrateKbps: Int
+) {
+    ULTRA_LOW_LATENCY(
+        title = "Ultra-Low Latency",
+        shortLabel = "Low Latency",
+        description = "Minimal queue (4 frames) for gaming & stylus • 25 Mbps cap on connect",
+        maxQueueFrames = 4,
+        maxBitrateKbps = 25_000
+    ),
+    BALANCED(
+        title = "Balanced",
+        shortLabel = "Balanced",
+        description = "Smooth wireless cadence (16 frames) • 35 Mbps cap on connect",
+        maxQueueFrames = 16,
+        maxBitrateKbps = 35_000
+    ),
+    QUALITY(
+        title = "Quality (3K)",
+        shortLabel = "Quality",
+        description = "Deep jitter buffer (36 frames) • 50 Mbps 3K cap on connect",
+        maxQueueFrames = 36,
+        maxBitrateKbps = 50_000
+    );
+
+    companion object {
+        fun fromName(name: String?): LatencyProfile =
+            entries.firstOrNull { it.name == name } ?: BALANCED
+    }
+}
+
+/**
+ * Milestone 13 fullscreen rotation lock presets mapped to Android ActivityInfo orientation modes.
+ */
+enum class DisplayRotationLock(
+    val title: String,
+    val shortLabel: String
+) {
+    AUTO(
+        title = "Auto (System)",
+        shortLabel = "Auto"
+    ),
+    LANDSCAPE(
+        title = "Landscape",
+        shortLabel = "Landscape"
+    ),
+    REVERSE_LANDSCAPE(
+        title = "Reverse Landscape",
+        shortLabel = "Rev. Land"
+    ),
+    PORTRAIT(
+        title = "Portrait",
+        shortLabel = "Portrait"
+    )
+}

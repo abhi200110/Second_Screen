@@ -1,6 +1,7 @@
 package com.example.pad2display.ui
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pad2display.BuildConfig
+import com.example.pad2display.media.DisplayRotationLock
 import com.example.pad2display.media.DisplayScaleMode
+import com.example.pad2display.media.LatencyProfile
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.SecondScreenService
@@ -54,6 +57,8 @@ fun MainAppScaffold(
 
     // Display scale mode & UI settings state
     var scaleMode by rememberSaveable { mutableStateOf(DisplayScaleMode.FIT) }
+    var rotationLock by rememberSaveable { mutableStateOf(DisplayRotationLock.AUTO) }
+    var playerBrightness by rememberSaveable { mutableStateOf<Float?>(null) }
     var isTouchEnabled by rememberSaveable { mutableStateOf(true) }
     var keepScreenAwake by rememberSaveable { mutableStateOf(true) }
     var isDeveloperModeEnabled by rememberSaveable { mutableStateOf(BuildConfig.DEBUG) }
@@ -63,6 +68,7 @@ fun MainAppScaffold(
     val connectionMode = service?.connectionMode?.collectAsState()?.value ?: com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE
     val isDiscoverableSetting = service?.isDiscoverable?.collectAsState()?.value ?: true
     val resolutionPreference = service?.resolutionPreference?.collectAsState()?.value ?: ResolutionPreference.FHD_1080P
+    val latencyProfile = service?.latencyProfile?.collectAsState()?.value ?: LatencyProfile.BALANCED
     val rtspState = service?.rtspState?.collectAsState()?.value ?: com.example.pad2display.rtsp.RtspEngineState()
     val rtpStats = service?.rtpStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
     val videoFormat = service?.videoFormat?.collectAsState()?.value
@@ -108,6 +114,56 @@ fun MainAppScaffold(
         }
     }
 
+    // Apply rotation lock and window-scoped brightness strictly while Fullscreen Player is active.
+    // Keep updates in LaunchedEffect so slider/rotation changes never trigger onDispose mid-drag.
+    val isPlayerVisible = isFullscreenPlayerOpen && isStreaming
+    LaunchedEffect(context, isPlayerVisible, rotationLock) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val targetOrientation = if (isPlayerVisible) {
+            when (rotationLock) {
+                DisplayRotationLock.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                DisplayRotationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                DisplayRotationLock.REVERSE_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                DisplayRotationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (activity.requestedOrientation != targetOrientation) {
+            activity.requestedOrientation = targetOrientation
+        }
+    }
+
+    LaunchedEffect(context, isPlayerVisible, playerBrightness) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val lp = window.attributes
+        val targetBrightness = if (isPlayerVisible && playerBrightness != null) {
+            playerBrightness!!.coerceIn(0.05f, 1.0f)
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        if (lp.screenBrightness != targetBrightness) {
+            lp.screenBrightness = targetBrightness
+            window.attributes = lp
+        }
+    }
+
+    DisposableEffect(context, isPlayerVisible) {
+        val activity = context as? Activity
+        onDispose {
+            if (activity != null) {
+                if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                val lp = activity.window.attributes
+                if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    activity.window.attributes = lp
+                }
+            }
+        }
+    }
+
     // Fullscreen Player Mode takes over entire display when opened
     if (isFullscreenPlayerOpen && isStreaming) {
         FullscreenPlayerScreen(
@@ -115,6 +171,9 @@ fun MainAppScaffold(
             rtpStats = rtpStats,
             rtspState = rtspState,
             selectedResolution = resolutionPreference,
+            latencyProfile = latencyProfile,
+            rotationLock = rotationLock,
+            brightness = playerBrightness,
             uibcManager = service?.uibcManager,
             isTouchEnabled = isTouchEnabled,
             isAudioMuted = isAudioMuted,
@@ -122,6 +181,9 @@ fun MainAppScaffold(
             scaleMode = scaleMode,
             streamFps = streamFps,
             onSelectScaleMode = { scaleMode = it },
+            onSelectLatencyProfile = { profile -> service?.setLatencyProfile(profile) },
+            onSelectRotationLock = { lock -> rotationLock = lock },
+            onBrightnessChanged = { value -> playerBrightness = value },
             onToggleTouch = { isTouchEnabled = !isTouchEnabled },
             onAttachSurface = { surface -> service?.attachSurface(surface) },
             onDetachSurface = { service?.detachSurface() },
@@ -292,6 +354,7 @@ fun MainAppScaffold(
                         SettingsScreen(
                             connectionMode = connectionMode,
                             resolutionPreference = resolutionPreference,
+                            latencyProfile = latencyProfile,
                             scaleMode = scaleMode,
                             keepScreenAwake = keepScreenAwake,
                             smartDoubleClick = uibcState.isSmartDoubleClickEnabled,
@@ -300,6 +363,7 @@ fun MainAppScaffold(
                             isAudioMuted = isAudioMuted,
                             isDeveloperModeEnabled = isDeveloperModeEnabled,
                             onSelectResolution = { res -> service?.setResolutionPreference(res) },
+                            onSelectLatencyProfile = { profile -> service?.setLatencyProfile(profile) },
                             onSelectScaleMode = { scaleMode = it },
                             onToggleKeepScreenAwake = { keepScreenAwake = it },
                             onToggleSmartDoubleClick = { service?.setSmartDoubleClick(it) },

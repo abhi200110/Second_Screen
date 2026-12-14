@@ -101,11 +101,33 @@ class VideoDecoder(
         val isKeyframe: Boolean
     )
 
-    // Decoupled input queue so RTP UDP reception is never blocked by MediaCodec
+    // Decoupled input queue so RTP UDP reception is never blocked by MediaCodec.
+    // Dedicated lightweight lock guards queue + awaitingKeyframe transitions without contending with codec init/release.
     private val inputQueue = LinkedBlockingQueue<AccessUnit>(60)
+    private val queueStateLock = Any()
 
     private val _activeFormat = MutableStateFlow<VideoFormatInfo?>(null)
     val activeFormat: StateFlow<VideoFormatInfo?> = _activeFormat.asStateFlow()
+
+    private val _latencyProfile = MutableStateFlow(LatencyProfile.BALANCED)
+    val latencyProfile: StateFlow<LatencyProfile> = _latencyProfile.asStateFlow()
+
+    fun setLatencyProfile(profile: LatencyProfile) {
+        var trimmedForKeyframe = false
+        synchronized(queueStateLock) {
+            if (_latencyProfile.value == profile) return
+            _latencyProfile.value = profile
+            if (inputQueue.size >= profile.maxQueueFrames) {
+                awaitingKeyframe = true
+                inputQueue.clear()
+                trimmedForKeyframe = true
+            }
+        }
+        log("Latency profile set to ${profile.title} (queue cap=${profile.maxQueueFrames} frames)")
+        if (trimmedForKeyframe) {
+            onRequestKeyframe?.invoke()
+        }
+    }
 
     @Synchronized
     fun setCodecType(newType: VideoCodecType) {
@@ -408,28 +430,40 @@ class VideoDecoder(
         }
 
         if (hasKeyframe) {
-            awaitingKeyframe = false
             pendingKeyframe = data.copyOf(length)
             if (reconfigureWithCsdIfNeeded()) {
+                synchronized(queueStateLock) {
+                    awaitingKeyframe = false
+                }
                 return
             }
-            // Drop stale buffered frames when a fresh IDR keyframe arrives to minimize end-to-end latency
-            inputQueue.clear()
-        } else if (awaitingKeyframe) {
-            // Skip corrupted P/B frames until the requested IDR keyframe arrives cleanly
-            return
         }
 
-        // Tighter queue cap (24 frames ~= 400ms @ 60fps) prevents wireless latency buildup; request IDR and resync cleanly
-        if (inputQueue.size >= 24 && !hasKeyframe) {
-            awaitingKeyframe = true
-            inputQueue.clear()
+        var requestKeyframeForOverflow = false
+        synchronized(queueStateLock) {
+            if (hasKeyframe) {
+                awaitingKeyframe = false
+                // Drop stale buffered frames when a fresh IDR keyframe arrives to minimize end-to-end latency
+                inputQueue.clear()
+            } else if (awaitingKeyframe) {
+                // Skip corrupted P/B frames until the requested IDR keyframe arrives cleanly
+                return
+            }
+
+            // Dynamic queue cap driven by LatencyProfile (4 / 16 / 36 frames) prevents wireless latency buildup
+            val maxQueued = _latencyProfile.value.maxQueueFrames
+            if (inputQueue.size >= maxQueued && !hasKeyframe) {
+                awaitingKeyframe = true
+                inputQueue.clear()
+                requestKeyframeForOverflow = true
+            } else {
+                val payload = if (length == data.size) data else data.copyOf(length)
+                inputQueue.offer(AccessUnit(payload, length, ptsUs, hasKeyframe))
+            }
+        }
+        if (requestKeyframeForOverflow) {
             onRequestKeyframe?.invoke()
-            return
         }
-
-        val payload = if (length == data.size) data else data.copyOf(length)
-        inputQueue.offer(AccessUnit(payload, length, ptsUs, hasKeyframe))
     }
 
     internal val isAwaitingKeyframeForTest: Boolean
@@ -451,7 +485,10 @@ class VideoDecoder(
             codec = null
             inputJob = null
             outputJob = null
-            inputQueue.clear()
+            synchronized(queueStateLock) {
+                awaitingKeyframe = false
+                inputQueue.clear()
+            }
         }
 
         // Join workers outside the lock before stopping/releasing MediaCodec so workers never race with native teardown

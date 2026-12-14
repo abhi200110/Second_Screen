@@ -1036,6 +1036,44 @@ sequenceDiagram
   - Real Windows 11 `MSMiracastSource/10.00.26100.9974` (`192.168.137.1:7236`, Session `1328242865`) streamed **`4,801+` frames** at **`[1920*1280]`** (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`) via `c2.qti.avc.decoder` with `WifiLock type=4` (`WIFI_MODE_FULL_LOW_LATENCY`) held cleanly and bidirectional `M16` Keep-Alive probes (`200 OK`).
   - Verified `WLAN · 5 GHz (MS-MICE)` startup and TCP `:7250` reachability from Windows PC (`192.168.0.198 -> 192.168.0.197:7250`).
 
+### Milestone 13 & 14: In-Player Display Controls & Latency Profiles (`feature/m13-m14-display-latency-profiles`)
+- **Latency Profiles ([`ResolutionPreference.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/ResolutionPreference.kt), [`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt), [`RtspServer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/rtsp/RtspServer.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
+  - Added `LatencyProfile` (`ULTRA_LOW_LATENCY`: 4-frame queue / 25 Mbps; `BALANCED`: 16-frame queue / 35 Mbps; `QUALITY`: 36-frame queue / 50 Mbps).
+  - Updated `VideoDecoder` to dynamically enforce `_latencyProfile.value.maxQueueFrames` (trimming backlog and requesting an IDR keyframe if tightened mid-stream) and wired `RtspServer` M3 `microsoft_max_bitrate` to `latencyProfile.maxBitrateKbps`.
+  - Persisted selection in `secondscreen_prefs` (`KEY_LATENCY_PROFILE`) and exposed `latencyProfile: StateFlow<LatencyProfile>` + `setLatencyProfile()`.
+- **In-Player Rotation Lock & Brightness Slider ([`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt), [`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`SettingsScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/SettingsScreen.kt))**:
+  - Added `DisplayRotationLock` (`AUTO`, `LANDSCAPE`, `REVERSE_LANDSCAPE`, `PORTRAIT`) applied via `Activity.requestedOrientation` while fullscreen streaming is visible and cleanly restored to `SCREEN_ORIENTATION_UNSPECIFIED` on `onDispose`.
+  - Added a window-scoped `Slider` (`0.05f..1.0f` + `Auto` reset toggle) updating `window.attributes.screenBrightness` cleanly with zero `WRITE_SETTINGS` permissions and automatic `BRIGHTNESS_OVERRIDE_NONE` restoration on exit.
+  - Added Latency Profile, Rotation Lock, and Brightness controls in a 2-row compact glassmorphic overlay (pausing auto-hide while interacting) plus a **Latency Profile** selector in `SettingsScreen`.
+- **Tests & Verification**:
+  - Added `testLatencyProfileThresholdsAndLiveQueueTrim`, `testRtspMicrosoftMaxBitrateReflectsLatencyProfile`, and `testDisplayRotationLockEntriesComplete` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) / `76` total per variant, `0` skipped, `0` failures; `lint` `0` errors).
+  - Live `Win + K` `com.example.pad2display` stream was active on `OnePlus Pad 2 (4a0a11c1)` at verification time; left undisturbed so hardware UI testing of the new player overlay awaits restarting onto the new build.
+
+### M13–M14 Code Review Remediation (`fix/m13-m14-review-fixes`)
+- **UI Side-Effect & Brightness Fixes ([`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt))**:
+  - **F-01**: Separated `LaunchedEffect(context, isPlayerVisible, rotationLock)` and `LaunchedEffect(context, isPlayerVisible, playerBrightness)` from `DisposableEffect(context, isPlayerVisible)` so dragging the in-player brightness slider or changing rotation lock never triggers `onDispose` (`BRIGHTNESS_OVERRIDE_NONE` / `SCREEN_ORIENTATION_UNSPECIFIED`) mid-drag.
+  - **F-04**: Replaced hardcoded `0.7f` brightness fallback when transitioning from `"Auto"` with `readCurrentScreenBrightness(context)` (`Settings.System.SCREEN_BRIGHTNESS / 255f`, `0.5f` safe fallback) and increased the Material 3 `Slider` height from `28.dp` to `36.dp` to prevent vertical thumb clipping.
+- **Decoder Lock-Free Profile Switching & Honesty Copy ([`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt), [`ResolutionPreference.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/ResolutionPreference.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
+  - **F-02**: Replaced `@Synchronized` on `VideoDecoder.setLatencyProfile()` with a dedicated lightweight `queueStateLock` guarding `awaitingKeyframe` / `inputQueue` transitions across `setLatencyProfile()`, `decodeAccessUnit()`, and `releaseCodec()`, preventing UI-thread contention against `MediaCodec` lifecycle operations while invoking `onRequestKeyframe` outside locks.
+  - **F-03 / F-05**: Clarified in `LatencyProfile.description`, the player Latency dropdown, and active-session service logs that queue cap updates immediately while M3 `microsoft_max_bitrate` (`25` / `35` / `50 Mbps`) applies on next connect; added `LatencyProfile.fromName()` fallback helper for `loadSavedLatencyProfile()`.
+- **Tests & Verification**:
+  - Added `testLatencyProfileFromNameAndQueueResetAfterIdr` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`77` unit tests per variant — `33` in `ProtocolTest`, `10` `AudioTest`, `7` `HevcTest`, `4` `NetworkRecoveryTest`, `6` `StylusTest`, `17` `UibcTest`, `0` failed, `0` skipped; `lint`: `0` errors, `30` pre-existing warnings).
+  - **Live Hardware & `Win + K` E2E Verification (`OnePlus Pad 2` / `4a0a11c1`)**:
+    - Installed `com.example.pad2display.debug`, verified `SecondScreenService` foreground (`foregroundId=1001`), mDNS `_display._tcp` & `_miracast._tcp` on port `7250`, and Settings Latency Profile switching + `secondscreen_prefs.xml` persistence (`ULTRA_LOW_LATENCY` / `BALANCED`).
+    - Confirmed live Windows `Win + K` streaming (`192.168.137.1:7236`, Session `1852069280`, `17,701+` frames displayed via `c2.qti.avc.decoder` with `M16` Keep-Alive probes `200 OK`) and user-verified in-player Rotation Lock, smooth Brightness Slider, and Latency Profile overlay behavior.
+
+### Production Release v1.6.0: In-Player Display Controls & Latency Profiles (`fix/release-v1.6.0`)
+- **Version**: `1.6.0` (`versionCode = 8` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.6.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.6.0)
+- **Summary of Release Changes**:
+  - **In-Player Display Controls (M13)**: Fullscreen Rotation Lock (`Auto`, `Landscape`, `Reverse Landscape`, `Portrait`) and window-scoped Brightness Slider (`0.05f..1.0f` seeded from system brightness + `Auto` reset) with leak-free `LaunchedEffect` / `DisposableEffect` teardown.
+  - **Latency Profiles (M14)**: `Ultra-Low Latency` (`4` frames / `25 Mbps`), `Balanced` (`16` frames / `35 Mbps`), and `Quality (3K)` (`36` frames / `50 Mbps`) persisted in `secondscreen_prefs`, lock-free `queueStateLock` trimming in `VideoDecoder`, and `[MS-WFDPE]` `microsoft_max_bitrate` M3 negotiation.
+  - **Verification**: `77` unit tests passing per variant (`0` skipped, `0` failed), `0` lint errors, and confirmed live `OnePlus Pad 2` + Windows `Win + K` E2E streaming.
+
+
 
 
 
