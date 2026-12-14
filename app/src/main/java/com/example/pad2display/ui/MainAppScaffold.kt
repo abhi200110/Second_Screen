@@ -65,7 +65,6 @@ fun MainAppScaffold(
     val resolutionPreference = service?.resolutionPreference?.collectAsState()?.value ?: ResolutionPreference.FHD_1080P
     val rtspState = service?.rtspState?.collectAsState()?.value ?: com.example.pad2display.rtsp.RtspEngineState()
     val rtpStats = service?.rtpStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
-    val tcpMediaStats = service?.tcpMediaStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
     val videoFormat = service?.videoFormat?.collectAsState()?.value
     val miceDiscoveryState = service?.miceDiscoveryState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceDiscoveryState()
     val miceServerState = service?.miceServerState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceServerState()
@@ -80,8 +79,6 @@ fun MainAppScaffold(
     val activeDecoderName = service?.activeDecoderName?.collectAsState()?.value ?: "c2.qti.avc.decoder"
     val networkStatus = service?.networkStatus?.collectAsState()?.value
     val reconnectAttempts = service?.reconnectAttempts?.collectAsState()?.value ?: 0
-    val usbTetherIp = service?.usbTetherIp?.collectAsState()?.value
-    val isAoaConnected = service?.isAoaConnected?.collectAsState()?.value ?: false
 
     val isStreaming = connectionState == ConnectionState.STREAMING
 
@@ -215,12 +212,8 @@ fun MainAppScaffold(
                                     miceDiscoveryState.isAdvertising && rtspState.isRunning
                                 com.example.pad2display.service.MirrorConnectionMode.DIRECT_P2P ->
                                     isP2pDiscoveryActive && rtspState.isRunning
-                                com.example.pad2display.service.MirrorConnectionMode.WIRED_USB ->
-                                    rtspState.isRunning && (isAoaConnected || tcpMediaStats.isRunning)
                             },
                             isWfdBeaconActive = isWfdBeaconActive,
-                            usbTetherIp = usbTetherIp,
-                            isAoaConnected = isAoaConnected,
                             onSelectMode = { mode -> service?.setConnectionMode(mode) },
                             onToggleDiscoverable = onToggleDiscoverable,
                             onNavigateTab = { currentTab = it },
@@ -290,8 +283,6 @@ fun MainAppScaffold(
                             reconnectAttempts = reconnectAttempts,
                             streamFps = streamFps,
                             isWfdBeaconActive = isWfdBeaconActive,
-                            usbTetherIp = usbTetherIp,
-                            isAoaConnected = isAoaConnected,
                             eventLogs = eventLogs,
                             onClearLogs = { service?.clearLogs() },
                             onRequestKeyframe = { service?.rtspServer?.requestIdrFrame() }

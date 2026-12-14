@@ -1,10 +1,7 @@
 package com.example.pad2display
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.usb.UsbAccessory
-import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -21,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.core.content.IntentCompat
 import com.example.pad2display.diagnostic.P2pDiagnosticsController
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.MirrorConnectionMode
@@ -44,14 +40,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // Start Foreground Service so mirroring session survives activity recreation and backgrounding
-        val launchedAccessory = intent?.let {
-            IntentCompat.getParcelableExtra(it, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
-        }
-        if (launchedAccessory != null) {
-            SecondScreenService.startWithAccessory(this, launchedAccessory)
-        } else {
-            SecondScreenService.start(this)
-        }
+        SecondScreenService.start(this)
 
         setContent {
             SecondScreenTheme {
@@ -205,15 +194,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val accessory = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
-        if (accessory != null) {
-            SecondScreenService.startWithAccessory(this, accessory)
-        }
-    }
-
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
@@ -228,8 +208,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         p2pController.registerReceiver()
         p2pController.refreshDiagnostics()
-        SecondScreenService.instance.value?.refreshUsbTetherIp()
-        SecondScreenService.instance.value?.aoaTransport?.scanConnectedAccessory()
     }
 
     override fun onDestroy() {

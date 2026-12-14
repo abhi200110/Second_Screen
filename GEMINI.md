@@ -1014,6 +1014,30 @@ sequenceDiagram
   - **Direct P2P Discovery (`Win + K`)**: Android 13+ `startListening()` / `stopListening()` + `getListenState()`, honest `requestDeviceInfo` WFD beacon verification, and `tools/enable-wfd-p2p.ps1` helper.
   - **Audit Remediation**: Service shutdown-to-reopen lifecycle recovery (`resumeFromShutdownIfNeeded()`), `RtpReceiver` `Dispatchers.IO` priority restoration, Activity-churn-free P2P listen lifecycle, and deprecation/accessibility lint cleanups.
 
+### Wireless-Only Cleanup: Removed Wired USB & Windows Companion (`feature/remove-wired-usb-companion`)
+- **Removed Windows Companion & CI/Release Jobs**:
+  - Deleted `tools/usb-sender/` (`.NET 10` USB sender CLI/tray utility, AOA WinUSB INF, and README).
+  - Removed `windows-companion-ci` from [`.github/workflows/ci.yml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.github/workflows/ci.yml) and `build-windows` / `SecondScreenUsbSender-*.zip` packaging from [`.github/workflows/release.yml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.github/workflows/release.yml).
+- **Removed Android Wired USB Pipeline & UI**:
+  - Deleted `AoaAccessoryTransport.kt`, `AoaMultiplexer.kt`, `TcpMediaReceiver.kt`, and `app/src/main/res/xml/accessory_filter.xml`.
+  - Removed USB accessory manifest entries from [`AndroidManifest.xml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/AndroidManifest.xml) and `WIRED_USB` from [`MirrorConnectionMode.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/MirrorConnectionMode.kt) (keeping strictly `INFRASTRUCTURE_MICE` Wi-Fi Router and `DIRECT_P2P` Wi-Fi Direct).
+  - Simplified [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt), [`MainActivity.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/MainActivity.kt), [`RtspServer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/rtsp/RtspServer.kt), [`NetworkMonitor.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/NetworkMonitor.kt), [`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`HomeScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/HomeScreen.kt), and [`DeveloperScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/DeveloperScreen.kt) to wireless Miracast (`Win + K`) only.
+- **Tests & Verification**:
+  - Updated [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) for 2 wireless modes, loopback/subnet checks, RTSP URL scope, and standard UDP clean `TEARDOWN`.
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`29` unit tests in Debug & Release, `0` failures, `0` skipped; `lint`: `0` errors).
+  - Live hardware smoke test on `OnePlus Pad 2 (4a0a11c1)`: `adb install -r app-debug.apk` succeeded (`28s`), launched `MainActivity`, confirmed `SecondScreenService` foreground active (`foregroundId=1001`) with zero `FATAL` or `AndroidRuntime` errors.
+
+### Production Release v1.5.0: Streamlined Wireless-Only Receiver (`fix/release-v1.5.0`)
+- **Version**: `1.5.0` (`versionCode = 7` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.5.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.5.0)
+- **Live Windows 11 `Win + K` Hardware Verification (`OnePlus Pad 2` / `4a0a11c1`)**:
+  - `uiautomator` verified 2-mode UI (`Wi-Fi Router`, `Direct P2P`) with zero `Wired USB` elements.
+  - Real Windows 11 `MSMiracastSource/10.00.26100.9974` (`192.168.137.1:7236`, Session `1328242865`) streamed **`4,801+` frames** at **`[1920*1280]`** (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`) via `c2.qti.avc.decoder` with `WifiLock type=4` (`WIFI_MODE_FULL_LOW_LATENCY`) held cleanly and bidirectional `M16` Keep-Alive probes (`200 OK`).
+  - Verified `WLAN · 5 GHz (MS-MICE)` startup and TCP `:7250` reachability from Windows PC (`192.168.0.198 -> 192.168.0.197:7250`).
+
+
+
 
 
 

@@ -59,20 +59,3 @@ jobs:
             app/build/reports/lint-results-*.html
             app/build/reports/lint-results-*.xml
           retention-days: 7
-
-  windows-companion-ci:
-    name: Windows USB Companion Build
-    runs-on: windows-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up .NET 10 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Build SecondScreenUsbSender (Release)
-        run: dotnet build tools/usb-sender/SecondScreenUsbSender.csproj -c Release --nologo

@@ -75,8 +75,6 @@ class RtspServer(
         com.example.pad2display.media.ResolutionPreference.FHD_1080P
 
     @Volatile
-    var isWiredUsbMode: Boolean = false
-    @Volatile
     var expectedPeerIp: String? = null
 
     private val sinkCSeq = AtomicInteger(1)
@@ -128,13 +126,6 @@ class RtspServer(
      * or `wfd_trigger_method: TEARDOWN`, distinguishing clean endings from unexpected drops.
      */
     var onCleanTeardown: (() -> Unit)? = null
-
-    internal fun isAllowedWiredUsbPeer(addr: InetAddress?, localAddr: InetAddress? = null): Boolean {
-        if (addr == null) return false
-        if (addr.isLoopbackAddress) return true
-        return NetworkMonitor.isUsbTetherPeer(addr) &&
-            (localAddr == null || NetworkMonitor.isLocalUsbTetherAddress(localAddr))
-    }
 
     @Synchronized
     fun closeActiveSession() {
@@ -300,13 +291,8 @@ class RtspServer(
                         break
                     }
                     val peerHost = clientSocket.inetAddress?.hostAddress
-                    if (isWiredUsbMode && !isAllowedWiredUsbPeer(clientSocket.inetAddress, clientSocket.localAddress)) {
-                        log("Rejected non-USB RTSP connection from $peerHost on ${clientSocket.localAddress?.hostAddress} during WIRED_USB mode")
-                        try { clientSocket.close() } catch (_: Exception) {}
-                        continue
-                    }
                     val pinnedPeer = expectedPeerIp
-                    if (!isWiredUsbMode && pinnedPeer != null && peerHost != pinnedPeer) {
+                    if (pinnedPeer != null && peerHost != pinnedPeer) {
                         log("Rejected unauthorized RTSP connection from $peerHost (expected authorized peer $pinnedPeer)")
                         try { clientSocket.close() } catch (_: Exception) {}
                         continue
@@ -944,9 +930,8 @@ class RtspServer(
         val hasRange = lines.any { it.startsWith("Range:", ignoreCase = true) }
         val matchesM7CSeq = lastM7CSeq == -1 || respCSeq == null || respCSeq == lastM7CSeq
         if (matchesM7CSeq && (hasRange || (currentSessionId.isNotEmpty() && !_engineState.value.isStreaming))) {
-            val activePort = if (isWiredUsbMode) com.example.pad2display.media.DEFAULT_USB_TCP_PORT else rtpPort
-            val transportName = if (isWiredUsbMode) "USB TCP" else "UDP"
-            log(">>> Stage 7 & 8 Complete: PLAY acknowledged by Windows Source! Streaming is LIVE on $transportName port $activePort!")
+            val activePort = rtpPort
+            log(">>> Stage 7 & 8 Complete: PLAY acknowledged by Windows Source! Streaming is LIVE on UDP port $activePort!")
             _engineState.value = _engineState.value.copy(isStreaming = true)
             onStreamStarted(remoteIp, activePort)
             startKeepAlive()
@@ -968,11 +953,7 @@ class RtspServer(
      */
     private suspend fun sendM6Setup(writer: OutputStreamWriter, remoteIp: String) = withContext(Dispatchers.IO) {
         val setupUrl = resolveStreamUrl(remoteIp)
-        val transportHeader = if (isWiredUsbMode) {
-            "Transport: RTP/AVP/TCP;unicast;client_port=${com.example.pad2display.media.DEFAULT_USB_TCP_PORT}\r\n"
-        } else {
-            "Transport: RTP/AVP/UDP;unicast;client_port=$rtpPort\r\n"
-        }
+        val transportHeader = "Transport: RTP/AVP/UDP;unicast;client_port=$rtpPort\r\n"
 
         var sentM6 = ""
         lastM6CSeq = allocateAndSend(writer) { cseq ->
@@ -1044,12 +1025,8 @@ class RtspServer(
             // Video formats based on active ResolutionPreference (3K Native, 1080p, 1200p, 720p, or Auto)
             append(resolutionPreference.wfdVideoFormats)
             append("wfd_audio_codecs: LPCM 00000003 00, AAC 00000007 00\r\n")
-            if (isWiredUsbMode) {
-                append("wfd_client_rtp_ports: RTP/AVP/TCP;unicast ${com.example.pad2display.media.DEFAULT_USB_TCP_PORT} 0 mode=play\r\n")
-            } else {
-                // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
-                append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
-            }
+            // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
+            append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
             append("wfd_content_protection: none\r\n")
             append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n")
             append("wfd_connector_type: 05\r\n")
