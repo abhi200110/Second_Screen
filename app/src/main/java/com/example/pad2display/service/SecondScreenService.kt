@@ -733,14 +733,20 @@ class SecondScreenService : Service() {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putString(KEY_LATENCY_PROFILE, profile.name)
         }
-        addLog("Latency profile set to: ${profile.title}")
+        val isActiveSession = _connectionState.value == ConnectionState.STREAMING ||
+            _connectionState.value == ConnectionState.NEGOTIATING
+        val scopeNote = if (isActiveSession) {
+            " (queue cap applied live; bitrate cap applies on next connect)"
+        } else {
+            ""
+        }
+        addLog("Latency profile set to: ${profile.title}$scopeNote")
     }
 
     private fun loadSavedLatencyProfile(): LatencyProfile {
         val savedName = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_LATENCY_PROFILE, null)
-        return LatencyProfile.entries.firstOrNull { it.name == savedName }
-            ?: LatencyProfile.BALANCED
+        return LatencyProfile.fromName(savedName)
     }
 
     @Synchronized

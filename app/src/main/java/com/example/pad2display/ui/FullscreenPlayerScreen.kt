@@ -1,5 +1,7 @@
 package com.example.pad2display.ui
 
+import android.content.Context
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -60,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,6 +118,10 @@ fun FullscreenPlayerScreen(
     onDisconnect: () -> Unit
 ) {
     var showControls by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val fallbackBrightness = remember(showControls, brightness) {
+        brightness ?: readCurrentScreenBrightness(context)
+    }
     var showResMenu by remember { mutableStateOf(false) }
     var showLatencyMenu by remember { mutableStateOf(false) }
     var showRotationMenu by remember { mutableStateOf(false) }
@@ -751,6 +758,12 @@ fun FullscreenPlayerScreen(
                                     }
                                 )
                             }
+                            Text(
+                                text = "Queue applies live • Bitrate applies on reconnect",
+                                fontSize = 10.sp,
+                                color = VisilyTextMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
 
@@ -819,7 +832,7 @@ fun FullscreenPlayerScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Slider(
-                                value = brightness ?: 0.7f,
+                                value = brightness ?: fallbackBrightness,
                                 onValueChange = { valClamped ->
                                     isAdjustingBrightness = true
                                     onBrightnessChanged(valClamped.coerceIn(0.05f, 1.0f))
@@ -835,7 +848,7 @@ fun FullscreenPlayerScreen(
                                 ),
                                 modifier = Modifier
                                     .width(140.dp)
-                                    .height(28.dp)
+                                    .height(36.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             val pctText = brightness?.let { "${(it * 100).toInt()}%" } ?: "Auto"
@@ -847,7 +860,9 @@ fun FullscreenPlayerScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .clickable {
-                                        onBrightnessChanged(if (brightness != null) null else 0.7f)
+                                        onBrightnessChanged(
+                                            if (brightness != null) null else readCurrentScreenBrightness(context)
+                                        )
                                     }
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                             )
@@ -857,5 +872,14 @@ fun FullscreenPlayerScreen(
                 }
             }
         }
+    }
+}
+
+private fun readCurrentScreenBrightness(context: Context): Float {
+    return try {
+        val raw = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        (raw / 255f).coerceIn(0.05f, 1.0f)
+    } catch (_: Exception) {
+        0.5f
     }
 }
