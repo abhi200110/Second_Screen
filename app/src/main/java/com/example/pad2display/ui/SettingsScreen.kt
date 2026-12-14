@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pad2display.media.DisplayScaleMode
+import com.example.pad2display.media.LatencyProfile
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.service.MirrorConnectionMode
 import com.example.pad2display.ui.components.LovableLabel
@@ -42,6 +43,7 @@ import com.example.pad2display.ui.components.LovableToggle
 fun SettingsScreen(
     connectionMode: MirrorConnectionMode,
     resolutionPreference: ResolutionPreference = ResolutionPreference.FHD_1080P,
+    latencyProfile: LatencyProfile = LatencyProfile.BALANCED,
     scaleMode: DisplayScaleMode = DisplayScaleMode.FIT,
     keepScreenAwake: Boolean = true,
     smartDoubleClick: Boolean = true,
@@ -50,6 +52,7 @@ fun SettingsScreen(
     isAudioMuted: Boolean = false,
     isDeveloperModeEnabled: Boolean = true,
     onSelectResolution: (ResolutionPreference) -> Unit = {},
+    onSelectLatencyProfile: (LatencyProfile) -> Unit = {},
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
     onToggleKeepScreenAwake: (Boolean) -> Unit = {},
     onToggleSmartDoubleClick: (Boolean) -> Unit = {},
@@ -110,9 +113,11 @@ fun SettingsScreen(
                 ) {
                     SettingsStreamingPanel(
                         resolutionPreference = resolutionPreference,
+                        latencyProfile = latencyProfile,
                         scaleMode = scaleMode,
                         selectedAudioRouting = selectedAudioRouting,
                         onSelectResolution = onSelectResolution,
+                        onSelectLatencyProfile = onSelectLatencyProfile,
                         onSelectScaleMode = onSelectScaleMode,
                         onToggleAudioMuted = onToggleAudioMuted,
                         modifier = Modifier.weight(1f)
@@ -138,9 +143,11 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
                 SettingsStreamingPanel(
                     resolutionPreference = resolutionPreference,
+                    latencyProfile = latencyProfile,
                     scaleMode = scaleMode,
                     selectedAudioRouting = selectedAudioRouting,
                     onSelectResolution = onSelectResolution,
+                    onSelectLatencyProfile = onSelectLatencyProfile,
                     onSelectScaleMode = onSelectScaleMode,
                     onToggleAudioMuted = onToggleAudioMuted,
                     modifier = Modifier.fillMaxWidth()
@@ -211,9 +218,11 @@ private fun SettingsDevicePanel(modifier: Modifier = Modifier) {
 @Composable
 private fun SettingsStreamingPanel(
     resolutionPreference: ResolutionPreference,
+    latencyProfile: LatencyProfile,
     scaleMode: DisplayScaleMode,
     selectedAudioRouting: String,
     onSelectResolution: (ResolutionPreference) -> Unit,
+    onSelectLatencyProfile: (LatencyProfile) -> Unit,
     onSelectScaleMode: (DisplayScaleMode) -> Unit,
     onToggleAudioMuted: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -240,6 +249,27 @@ private fun SettingsStreamingPanel(
                         else -> res.name
                     }
                 }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LovableLabel(text = "Latency Profile")
+            Spacer(modifier = Modifier.height(10.dp))
+            LovableSegmentedControl(
+                options = listOf(
+                    LatencyProfile.ULTRA_LOW_LATENCY,
+                    LatencyProfile.BALANCED,
+                    LatencyProfile.QUALITY
+                ),
+                selectedOption = latencyProfile,
+                onOptionSelected = onSelectLatencyProfile,
+                labelProvider = { it.shortLabel }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = latencyProfile.description,
+                color = LovableTheme.colors.muted,
+                fontSize = 11.sp
             )
 
             Spacer(modifier = Modifier.height(16.dp))

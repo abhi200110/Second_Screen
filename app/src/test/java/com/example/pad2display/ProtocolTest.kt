@@ -845,26 +845,27 @@ class ProtocolTest {
         decoder.onRequestKeyframe = { keyframeRequests++ }
         try {
             val pFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x41, 0x9A.toByte(), 0x22)
-            // Fill queue to cap (24 frames)
-            for (i in 0 until 24) {
+            val cap = com.example.pad2display.media.LatencyProfile.BALANCED.maxQueueFrames
+            // Fill queue to default Balanced cap (16 frames)
+            for (i in 0 until cap) {
                 decoder.decodeAccessUnit(pFrame, pFrame.size, i * 16_666L)
             }
             assertFalse(decoder.isAwaitingKeyframeForTest)
-            assertEquals(24, decoder.queuedFrameCountForTest)
+            assertEquals(cap, decoder.queuedFrameCountForTest)
 
-            // 25th P-frame triggers overflow drop, clears stale backlog, requests IDR, and awaits keyframe
-            decoder.decodeAccessUnit(pFrame, pFrame.size, 24 * 16_666L)
+            // Next P-frame triggers overflow drop, clears stale backlog, requests IDR, and awaits keyframe
+            decoder.decodeAccessUnit(pFrame, pFrame.size, cap * 16_666L)
             assertTrue(decoder.isAwaitingKeyframeForTest)
             assertEquals(0, decoder.queuedFrameCountForTest)
             assertEquals(1, keyframeRequests)
 
             // Subsequent P-frame while awaiting keyframe is skipped cleanly
-            decoder.decodeAccessUnit(pFrame, pFrame.size, 25 * 16_666L)
+            decoder.decodeAccessUnit(pFrame, pFrame.size, (cap + 1) * 16_666L)
             assertEquals(0, decoder.queuedFrameCountForTest)
 
             // IDR frame clears awaitingKeyframe and queues cleanly
             val idrFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte(), 0x84.toByte())
-            decoder.decodeAccessUnit(idrFrame, idrFrame.size, 26 * 16_666L)
+            decoder.decodeAccessUnit(idrFrame, idrFrame.size, (cap + 2) * 16_666L)
             assertFalse(decoder.isAwaitingKeyframeForTest)
             assertEquals(1, decoder.queuedFrameCountForTest)
         } finally {
@@ -935,6 +936,83 @@ class ProtocolTest {
         val (okMissing, _) = com.example.pad2display.diagnostic.P2pDiagnosticsController
             .formatWfdStatusAfterSecurityException(enable = true, realEnabled = false)
         assertFalse(okMissing)
+    }
+
+    @Test
+    fun testLatencyProfileThresholdsAndLiveQueueTrim() {
+        assertEquals(4, com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY.maxQueueFrames)
+        assertEquals(25_000, com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY.maxBitrateKbps)
+        assertEquals(16, com.example.pad2display.media.LatencyProfile.BALANCED.maxQueueFrames)
+        assertEquals(36, com.example.pad2display.media.LatencyProfile.QUALITY.maxQueueFrames)
+        assertEquals(50_000, com.example.pad2display.media.LatencyProfile.QUALITY.maxBitrateKbps)
+
+        val decoder = VideoDecoder()
+        var keyframeRequests = 0
+        decoder.onRequestKeyframe = { keyframeRequests++ }
+        try {
+            val pFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x41, 0x9A.toByte(), 0x22)
+            for (i in 0 until 8) {
+                decoder.decodeAccessUnit(pFrame, pFrame.size, i * 16_666L)
+            }
+            assertEquals(8, decoder.queuedFrameCountForTest)
+
+            // Tightening from Balanced (16) -> Ultra-Low Latency (4) while 8 frames buffered trims & requests IDR
+            decoder.setLatencyProfile(com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY)
+            assertTrue(decoder.isAwaitingKeyframeForTest)
+            assertEquals(0, decoder.queuedFrameCountForTest)
+            assertEquals(1, keyframeRequests)
+        } finally {
+            decoder.release()
+        }
+    }
+
+    @Test
+    fun testRtspMicrosoftMaxBitrateReflectsLatencyProfile() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port).apply {
+            latencyProfile = com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY
+        }
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3000
+                val body = "wfd_video_formats\r\nwfd_client_rtp_ports\r\nmicrosoft_max_bitrate\r\n"
+                val out = sock.getOutputStream()
+                out.write(
+                    ("GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 3\r\nContent-Length: ${body.length}\r\n\r\n$body")
+                        .toByteArray(StandardCharsets.UTF_8)
+                )
+                out.flush()
+
+                val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+                val full = buildString {
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        appendLine(line)
+                        if (line.contains("microsoft_max_bitrate")) break
+                    }
+                }
+                assertTrue(
+                    "Ultra-Low Latency M3 must advertise 25000 kbps, got:\n$full",
+                    full.contains("microsoft_max_bitrate: 25000")
+                )
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testDisplayRotationLockEntriesComplete() {
+        val locks = com.example.pad2display.media.DisplayRotationLock.entries
+        assertEquals(4, locks.size)
+        assertTrue(locks.contains(com.example.pad2display.media.DisplayRotationLock.AUTO))
+        assertTrue(locks.contains(com.example.pad2display.media.DisplayRotationLock.LANDSCAPE))
+        assertTrue(locks.contains(com.example.pad2display.media.DisplayRotationLock.REVERSE_LANDSCAPE))
+        assertTrue(locks.contains(com.example.pad2display.media.DisplayRotationLock.PORTRAIT))
     }
 }
 

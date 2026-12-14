@@ -1036,6 +1036,21 @@ sequenceDiagram
   - Real Windows 11 `MSMiracastSource/10.00.26100.9974` (`192.168.137.1:7236`, Session `1328242865`) streamed **`4,801+` frames** at **`[1920*1280]`** (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`) via `c2.qti.avc.decoder` with `WifiLock type=4` (`WIFI_MODE_FULL_LOW_LATENCY`) held cleanly and bidirectional `M16` Keep-Alive probes (`200 OK`).
   - Verified `WLAN · 5 GHz (MS-MICE)` startup and TCP `:7250` reachability from Windows PC (`192.168.0.198 -> 192.168.0.197:7250`).
 
+### Milestone 13 & 14: In-Player Display Controls & Latency Profiles (`feature/m13-m14-display-latency-profiles`)
+- **Latency Profiles ([`ResolutionPreference.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/ResolutionPreference.kt), [`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt), [`RtspServer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/rtsp/RtspServer.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
+  - Added `LatencyProfile` (`ULTRA_LOW_LATENCY`: 4-frame queue / 25 Mbps; `BALANCED`: 16-frame queue / 35 Mbps; `QUALITY`: 36-frame queue / 50 Mbps).
+  - Updated `VideoDecoder` to dynamically enforce `_latencyProfile.value.maxQueueFrames` (trimming backlog and requesting an IDR keyframe if tightened mid-stream) and wired `RtspServer` M3 `microsoft_max_bitrate` to `latencyProfile.maxBitrateKbps`.
+  - Persisted selection in `secondscreen_prefs` (`KEY_LATENCY_PROFILE`) and exposed `latencyProfile: StateFlow<LatencyProfile>` + `setLatencyProfile()`.
+- **In-Player Rotation Lock & Brightness Slider ([`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt), [`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`SettingsScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/SettingsScreen.kt))**:
+  - Added `DisplayRotationLock` (`AUTO`, `LANDSCAPE`, `REVERSE_LANDSCAPE`, `PORTRAIT`) applied via `Activity.requestedOrientation` while fullscreen streaming is visible and cleanly restored to `SCREEN_ORIENTATION_UNSPECIFIED` on `onDispose`.
+  - Added a window-scoped `Slider` (`0.05f..1.0f` + `Auto` reset toggle) updating `window.attributes.screenBrightness` cleanly with zero `WRITE_SETTINGS` permissions and automatic `BRIGHTNESS_OVERRIDE_NONE` restoration on exit.
+  - Added Latency Profile, Rotation Lock, and Brightness controls in a 2-row compact glassmorphic overlay (pausing auto-hide while interacting) plus a **Latency Profile** selector in `SettingsScreen`.
+- **Tests & Verification**:
+  - Added `testLatencyProfileThresholdsAndLiveQueueTrim`, `testRtspMicrosoftMaxBitrateReflectsLatencyProfile`, and `testDisplayRotationLockEntriesComplete` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in Debug & Release, `0` failures, `0` skipped; `lint` `0` errors).
+  - Live `Win + K` `com.example.pad2display` stream was active on `OnePlus Pad 2 (4a0a11c1)` at verification time; left undisturbed so hardware UI testing of the new player overlay awaits restarting onto the new build.
+
+
 
 
 

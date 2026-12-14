@@ -107,6 +107,21 @@ class VideoDecoder(
     private val _activeFormat = MutableStateFlow<VideoFormatInfo?>(null)
     val activeFormat: StateFlow<VideoFormatInfo?> = _activeFormat.asStateFlow()
 
+    private val _latencyProfile = MutableStateFlow(LatencyProfile.BALANCED)
+    val latencyProfile: StateFlow<LatencyProfile> = _latencyProfile.asStateFlow()
+
+    @Synchronized
+    fun setLatencyProfile(profile: LatencyProfile) {
+        if (_latencyProfile.value == profile) return
+        _latencyProfile.value = profile
+        log("Latency profile set to ${profile.title} (queue cap=${profile.maxQueueFrames} frames)")
+        if (inputQueue.size >= profile.maxQueueFrames) {
+            awaitingKeyframe = true
+            inputQueue.clear()
+            onRequestKeyframe?.invoke()
+        }
+    }
+
     @Synchronized
     fun setCodecType(newType: VideoCodecType) {
         if (_activeCodecType.value == newType) return
@@ -420,8 +435,9 @@ class VideoDecoder(
             return
         }
 
-        // Tighter queue cap (24 frames ~= 400ms @ 60fps) prevents wireless latency buildup; request IDR and resync cleanly
-        if (inputQueue.size >= 24 && !hasKeyframe) {
+        // Dynamic queue cap driven by LatencyProfile (4 / 16 / 36 frames) prevents wireless latency buildup
+        val maxQueued = _latencyProfile.value.maxQueueFrames
+        if (inputQueue.size >= maxQueued && !hasKeyframe) {
             awaitingKeyframe = true
             inputQueue.clear()
             onRequestKeyframe?.invoke()
