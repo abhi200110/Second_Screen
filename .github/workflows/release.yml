@@ -205,63 +205,11 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  build-windows:
-    name: Build Windows USB Companion
-    needs: resolve-metadata
-    runs-on: windows-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout tag
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve-metadata.outputs.tag }}
-
-      - name: Set up .NET 10 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Publish SecondScreenUsbSender (win-x64)
-        env:
-          RELEASE_TAG: ${{ needs.resolve-metadata.outputs.tag }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $outDir = "dist/SecondScreenUsbSender-win-x64"
-          $zipPath = "dist/SecondScreenUsbSender-$($env:RELEASE_TAG)-win-x64.zip"
-
-          dotnet publish tools/usb-sender/SecondScreenUsbSender.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -o $outDir `
-            --nologo
-
-          if (Test-Path "tools/usb-sender/drivers/secondscreen-aoa.inf") {
-            Copy-Item "tools/usb-sender/drivers/secondscreen-aoa.inf" -Destination $outDir -Force
-          }
-          if (Test-Path "tools/usb-sender/README.md") {
-            Copy-Item "tools/usb-sender/README.md" -Destination $outDir -Force
-          }
-
-          Compress-Archive -Path "$outDir/*" -DestinationPath $zipPath -Force
-          Get-Item $zipPath | Select-Object Name, Length
-
-      - name: Upload Windows companion ZIP artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-companion
-          path: dist/SecondScreenUsbSender-${{ needs.resolve-metadata.outputs.tag }}-win-x64.zip
-          if-no-files-found: error
-          retention-days: 5
-
   publish-release:
     name: Publish GitHub Release
     needs:
       - resolve-metadata
       - build-android
-      - build-windows
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -288,7 +236,7 @@ jobs:
           set -euo pipefail
 
           cd release-assets
-          sha256sum "SecondScreen-${RELEASE_TAG}.apk" "SecondScreenUsbSender-${RELEASE_TAG}-win-x64.zip" > SHA256SUMS.txt
+          sha256sum "SecondScreen-${RELEASE_TAG}.apk" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
 
@@ -326,22 +274,21 @@ jobs:
           set -euo pipefail
 
           APK_FILE="release-assets/SecondScreen-${RELEASE_TAG}.apk"
-          ZIP_FILE="release-assets/SecondScreenUsbSender-${RELEASE_TAG}-win-x64.zip"
           SUM_FILE="release-assets/SHA256SUMS.txt"
           NOTES_FILE="/tmp/release-notes.md"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$APK_FILE" "$ZIP_FILE" "$SUM_FILE" --clobber
+            gh release upload "$RELEASE_TAG" "$APK_FILE" "$SUM_FILE" --clobber
             gh release edit "$RELEASE_TAG" --title "SecondScreen ${RELEASE_TAG}" --notes-file "$NOTES_FILE"
           elif [ "$IS_PRERELEASE" = "true" ]; then
             gh release create "$RELEASE_TAG" \
-              "$APK_FILE" "$ZIP_FILE" "$SUM_FILE" \
+              "$APK_FILE" "$SUM_FILE" \
               --title "SecondScreen ${RELEASE_TAG}" \
               --notes-file "$NOTES_FILE" \
               --prerelease
           else
             gh release create "$RELEASE_TAG" \
-              "$APK_FILE" "$ZIP_FILE" "$SUM_FILE" \
+              "$APK_FILE" "$SUM_FILE" \
               --title "SecondScreen ${RELEASE_TAG}" \
               --notes-file "$NOTES_FILE"
           fi
