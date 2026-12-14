@@ -1027,6 +1027,16 @@ sequenceDiagram
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`29` unit tests in Debug & Release, `0` failures, `0` skipped; `lint`: `0` errors).
   - Live hardware smoke test on `OnePlus Pad 2 (4a0a11c1)`: `adb install -r app-debug.apk` succeeded (`28s`), launched `MainActivity`, confirmed `SecondScreenService` foreground active (`foregroundId=1001`) with zero `FATAL` or `AndroidRuntime` errors.
 
+### Production Release v1.5.0: Streamlined Wireless-Only Receiver (`fix/release-v1.5.0`)
+- **Version**: `1.5.0` (`versionCode = 7` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.5.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.5.0)
+- **Live Windows 11 `Win + K` Hardware Verification (`OnePlus Pad 2` / `4a0a11c1`)**:
+  - `uiautomator` verified 2-mode UI (`Wi-Fi Router`, `Direct P2P`) with zero `Wired USB` elements.
+  - Real Windows 11 `MSMiracastSource/10.00.26100.9974` (`192.168.137.1:7236`, Session `1328242865`) streamed **`4,801+` frames** at **`[1920*1280]`** (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`) via `c2.qti.avc.decoder` with `WifiLock type=4` (`WIFI_MODE_FULL_LOW_LATENCY`) held cleanly and bidirectional `M16` Keep-Alive probes (`200 OK`).
+  - Verified `WLAN · 5 GHz (MS-MICE)` startup and TCP `:7250` reachability from Windows PC (`192.168.0.198 -> 192.168.0.197:7250`).
+
+
 
 
 
