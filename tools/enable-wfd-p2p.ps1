@@ -32,6 +32,9 @@ if (-not $pkgPathRaw) {
     throw "SecondScreen is not installed on the connected Android device."
 }
 $apkPath = ($pkgPathRaw -split "`r?`n" | Select-Object -First 1).Replace("package:", "").Trim()
+if ($apkPath -notmatch "^/[^\r\n']+\.apk$") {
+    throw "Unexpected APK path returned by pm path: $apkPath"
+}
 Write-Host "Target package : $pkg"
 Write-Host "APK path       : $apkPath"
 
@@ -53,11 +56,12 @@ Write-Host "Runtime perms  : verified ($($runtimePerms -join ', '))"
 & $adb @adbPrefix shell "pkill -f '[W]fdShellHelper' 2>/dev/null || true" | Out-Null
 Start-Sleep -Milliseconds 300
 
-# Launch single detached UID 2000 WfdShellHelper keeping setWfdInfo + startListening alive
+# Launch single detached UID 2000 WfdShellHelper keeping setWfdInfo active (app handles startListening)
 $launchScript = "CLASSPATH='$apkPath' nohup app_process /system/bin com.example.pad2display.shell.WfdShellHelper sink >/data/local/tmp/wfd_shell.log 2>&1 </dev/null &"
 & $adb @adbPrefix shell $launchScript | Out-Null
 Start-Sleep -Seconds 2
 
+$helperPid = (& $adb @adbPrefix shell "pgrep -f '[W]fdShellHelper' 2>/dev/null || true" | Out-String).Trim()
 $shellLog = (& $adb @adbPrefix shell "cat /data/local/tmp/wfd_shell.log 2>/dev/null" | Out-String)
 $p2pDump = (& $adb @adbPrefix shell "dumpsys wifip2p | grep -E 'mDiscoveryStarted|mListenStarted|mDetailedState|mAutonomousGroup'" | Out-String)
 
@@ -78,8 +82,8 @@ if ($vpnUp) {
     Write-Warning "Active VPN/tunnel adapter detected ($($vpnUp.Name -join ', ')). If Wi-Fi Router (MS-MICE) discovery fails, temporarily disconnect the VPN."
 }
 
-if ($p2pDump -match "WFD enabled:\s*true" -or $shellLog -match "WFD Sink active") {
-    Write-Host "`n[OK] Direct P2P WFD Sink Beacon is LIVE. Open Windows Win + K to cast."
+if ($helperPid -and $shellLog -match "WFD Sink active") {
+    Write-Host "`n[OK] Direct P2P WFD Sink Beacon is LIVE (UID 2000 PID $helperPid). Open Windows Win + K to cast."
 } else {
     Write-Warning "WFD beacon did not report active yet. Verify Wi-Fi is ON and Direct P2P is selected in SecondScreen."
 }

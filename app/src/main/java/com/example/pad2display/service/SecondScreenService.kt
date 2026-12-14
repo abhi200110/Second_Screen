@@ -234,14 +234,14 @@ class SecondScreenService : Service() {
         }
         when (action) {
             ACTION_START -> {
-                shutdownRequested = false
+                resumeFromShutdownIfNeeded()
                 if (_isDiscoverable.value && _connectionState.value == ConnectionState.DISCONNECTED) {
                     restartActiveMode()
                 }
                 aoaTransport.scanConnectedAccessory()
             }
             ACTION_USB_ACCESSORY_ATTACHED -> {
-                shutdownRequested = false
+                resumeFromShutdownIfNeeded()
                 val accessory = intent?.let {
                     IntentCompat.getParcelableExtra(it, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
                 }
@@ -261,6 +261,27 @@ class SecondScreenService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Re-arms foreground notification, discoverability, and watchdog when Android delivers a new
+     * start command to an existing Service instance before asynchronous stopSelf() finishes teardown.
+     */
+    private fun resumeFromShutdownIfNeeded() {
+        val decision = resolveServiceResume(
+            shutdownPending = shutdownRequested,
+            watchdogActive = watchdogJob?.isActive == true
+        )
+        shutdownRequested = false
+        if (decision.restoreDiscoverable) {
+            _isDiscoverable.value = true
+        }
+        if (decision.restartNotification) {
+            startForegroundServiceNotification()
+        }
+        if (decision.restartWatchdog) {
+            startWatchdog()
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -1202,6 +1223,20 @@ class SecondScreenService : Service() {
                 action = ACTION_STOP
             }
             context.stopService(intent)
+        }
+
+        internal data class ServiceResumeDecision(
+            val restoreDiscoverable: Boolean,
+            val restartNotification: Boolean,
+            val restartWatchdog: Boolean
+        )
+
+        internal fun resolveServiceResume(shutdownPending: Boolean, watchdogActive: Boolean): ServiceResumeDecision {
+            return ServiceResumeDecision(
+                restoreDiscoverable = shutdownPending,
+                restartNotification = shutdownPending,
+                restartWatchdog = !watchdogActive
+            )
         }
 
         internal fun sanitizeLogMessage(msg: String, isDebug: Boolean): String {

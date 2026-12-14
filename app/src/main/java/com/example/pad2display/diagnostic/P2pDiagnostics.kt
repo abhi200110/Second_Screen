@@ -1,5 +1,6 @@
 package com.example.pad2display.diagnostic
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,7 +8,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
-import android.net.NetworkInfo
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
 import android.net.wifi.p2p.WifiP2pGroup
@@ -16,6 +16,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.example.pad2display.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,12 +107,9 @@ class P2pDiagnosticsController(private val context: Context) {
                     requestPeers()
                 }
 
-                @Suppress("DEPRECATION")
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
-                    @Suppress("DEPRECATION")
-                    val networkInfo = IntentCompat.getParcelableExtra(intent, WifiP2pManager.EXTRA_NETWORK_INFO, NetworkInfo::class.java)
-                    @Suppress("DEPRECATION")
-                    val isConnected = networkInfo?.isConnected == true
+                    val p2pInfo = IntentCompat.getParcelableExtra(intent, WifiP2pManager.EXTRA_WIFI_P2P_INFO, WifiP2pInfo::class.java)
+                    val isConnected = p2pInfo?.groupFormed == true
                     requestConnectionInfo()
                     requestGroupInfo()
                     if (isConnected) {
@@ -121,7 +119,7 @@ class P2pDiagnosticsController(private val context: Context) {
                             }
                         }
                     }
-                    val summary = if (isConnected) "Connected (${networkInfo?.detailedState})" else "Disconnected"
+                    val summary = if (isConnected) "Connected (Group Formed)" else "Disconnected"
                     updateState {
                         copy(connectionInfoSummary = summary)
                     }
@@ -234,6 +232,11 @@ class P2pDiagnosticsController(private val context: Context) {
                 }
 
                 override fun onFailure(reasonCode: Int) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        syncListenState()
+                    } else {
+                        updateState { copy(isListenActive = false) }
+                    }
                     onResult(false, "Stop listen failed: ${getFailureReason(reasonCode)}")
                 }
             })
@@ -401,18 +404,7 @@ class P2pDiagnosticsController(private val context: Context) {
                 } catch (_: Exception) {}
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val ch = channel
-            if (ch != null) {
-                try {
-                    p2pManager?.getListenState(ch, context.mainExecutor) { listenState ->
-                        updateState {
-                            copy(isListenActive = listenState == WifiP2pManager.WIFI_P2P_LISTEN_STARTED)
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-        }
+        syncListenState()
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val locEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             lm?.isLocationEnabled == true
@@ -427,6 +419,22 @@ class P2pDiagnosticsController(private val context: Context) {
                 wfdFrameworkInspection = inspectWfdFramework()
             )
         }
+    }
+
+    private fun syncListenState() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        val ch = channel ?: return
+        try {
+            p2pManager?.getListenState(ch, context.mainExecutor) { listenState ->
+                updateState {
+                    copy(isListenActive = listenState == WifiP2pManager.WIFI_P2P_LISTEN_STARTED)
+                }
+            }
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {}
     }
 
     private fun inspectDeviceWfdEnabled(device: WifiP2pDevice): Boolean? {
@@ -629,16 +637,8 @@ class P2pDiagnosticsController(private val context: Context) {
                         mgr.requestDeviceInfo(ch) { device ->
                             val realEnabled = device?.let { inspectDeviceWfdEnabled(it) } == true
                             updateState { copy(isWfdBeaconActive = realEnabled) }
-                            if (!enable) {
-                                onResult(true, "WFD Sink disabled in app")
-                            } else if (realEnabled) {
-                                onResult(true, "WFD Sink beacon active via Shell helper (UID 2000)")
-                            } else {
-                                onResult(
-                                    false,
-                                    "WFD IE inactive (requires UID 2000 Shell helper). Run tools/enable-wfd-p2p.ps1 or use Wi-Fi Router (MS-MICE)."
-                                )
-                            }
+                            val (ok, message) = formatWfdStatusAfterSecurityException(enable, realEnabled)
+                            onResult(ok, message)
                         }
                     } catch (_: Exception) {
                         updateState { copy(isWfdBeaconActive = false) }
@@ -708,5 +708,21 @@ class P2pDiagnosticsController(private val context: Context) {
 
     private fun updateState(update: P2pDiagnosticData.() -> P2pDiagnosticData) {
         _p2pStateFlow.value = _p2pStateFlow.value.update()
+    }
+
+    companion object {
+        internal fun formatWfdStatusAfterSecurityException(enable: Boolean, realEnabled: Boolean): Pair<Boolean, String> {
+            return if (!enable) {
+                if (realEnabled) {
+                    true to "App disabled WFD request, but UID 2000 Shell helper still holds beacon active"
+                } else {
+                    true to "WFD Sink disabled in app"
+                }
+            } else if (realEnabled) {
+                true to "WFD Sink beacon active via Shell helper (UID 2000)"
+            } else {
+                false to "WFD IE inactive (requires UID 2000 Shell helper). Run tools/enable-wfd-p2p.ps1 or use Wi-Fi Router (MS-MICE)."
+            }
+        }
     }
 }
