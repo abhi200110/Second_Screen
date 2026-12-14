@@ -1005,6 +1005,16 @@ sequenceDiagram
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in Debug & Release, `0` skipped, `0` failures, `0` errors; `lint`: `0` errors; `0` Kotlin compiler deprecation warnings).
   - Live device check on `OnePlus Pad 2 (4a0a11c1)`: installed debug APK, confirmed foreground service (`foregroundId=1001`) + non-exported service security enforcement, and verified `tools\enable-wfd-p2p.ps1 -Serial 4a0a11c1` exited `0` (`UID 2000 PID 13874`).
 
+### Production Release v1.4.1: Wireless Stability, Direct P2P Listen Fix & Audit Hardening (`fix/release-v1.4.1`)
+- **Version**: `1.4.1` (`versionCode = 6` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.4.1`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.4.1)
+- **Summary of Release Changes**:
+  - **Wireless 1080p60 / 1200p60 & Stability**: `WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY` lock, WFD H.264 Level 4.2 (`1f`) masks, `6 MB` DSCP EF RTP receive buffer, persisted `ResolutionPreference`, interruptible `VideoDecoder` queue (`24`-frame IDR cap + 120fps operating-rate fallback), `45s` RTSP `soTimeout`, and clean `onTaskRemoved()` / notification **Exit** teardown.
+  - **Direct P2P Discovery (`Win + K`)**: Android 13+ `startListening()` / `stopListening()` + `getListenState()`, honest `requestDeviceInfo` WFD beacon verification, and `tools/enable-wfd-p2p.ps1` helper.
+  - **Audit Remediation**: Service shutdown-to-reopen lifecycle recovery (`resumeFromShutdownIfNeeded()`), `RtpReceiver` `Dispatchers.IO` priority restoration, Activity-churn-free P2P listen lifecycle, and deprecation/accessibility lint cleanups.
+
+
 
 
 
