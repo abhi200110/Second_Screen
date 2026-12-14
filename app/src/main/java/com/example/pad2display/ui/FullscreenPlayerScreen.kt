@@ -28,15 +28,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -315,6 +315,7 @@ fun FullscreenPlayerScreen(
                                     } else {
                                         val tapDuration = System.currentTimeMillis() - downTime
                                         if (tapDuration < 450) {
+                                            view.performClick()
                                             val now = System.currentTimeMillis()
                                             val timeSinceLastTap = now - lastTapTime
                                             val distFromLastTap = kotlin.math.hypot(
@@ -460,7 +461,7 @@ fun FullscreenPlayerScreen(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Exit Fullscreen",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
@@ -522,7 +523,7 @@ fun FullscreenPlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (!isAudioMuted) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                imageVector = if (!isAudioMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                 contentDescription = null,
                                 tint = if (!isAudioMuted) VisilySuccess else VisilyTextMuted,
                                 modifier = Modifier.size(16.dp)

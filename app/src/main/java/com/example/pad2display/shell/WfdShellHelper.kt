@@ -18,6 +18,8 @@ object WfdShellHelper {
     fun main(args: Array<String>) {
         println("=== Pad2WirelessDisplay WFD Shell Helper (UID 2000) ===")
         try {
+            // Standalone app_process entrypoint must prepare main looper before ActivityThread.systemMain()
+            @Suppress("DEPRECATION")
             Looper.prepareMainLooper()
 
             val activityThreadClass = Class.forName("android.app.ActivityThread")
@@ -115,7 +117,7 @@ object WfdShellHelper {
                             })
                         } else {
                             // Standard WFD Sink: setWfdInfo is active, keep channel open permanently.
-                            // The app (com.example.pad2display) handles discoverPeers to avoid system_server WorkSource crash.
+                            // The app (com.example.pad2display) handles discoverPeers / startListening to avoid system_server WorkSource crash.
                             println("[WFD Shell] WFD Sink active! Holding Binder channel open permanently.")
                         }
                     }

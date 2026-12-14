@@ -429,6 +429,8 @@ class RtspServer(
                     context?.let { ctx ->
                         try {
                             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                            // Synchronous P2P network lookup remains required across API 26-30 during retry loop
+                            @Suppress("DEPRECATION")
                             cm?.allNetworks?.forEach { net ->
                                 val lp = cm.getLinkProperties(net)
                                 if (lp?.interfaceName?.contains("p2p") == true) {
@@ -566,7 +568,7 @@ class RtspServer(
 
         try {
             socket.tcpNoDelay = true
-            socket.soTimeout = 30000 // 30-second timeout for keep-alive/inactivity detection
+            socket.soTimeout = 45000 // 45-second timeout (4x 10s keep-alive interval) prevents transient Wi-Fi drop outs
             val input = BufferedInputStream(socket.getInputStream())
             val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
             activeWriter = writer

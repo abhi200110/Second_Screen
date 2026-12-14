@@ -18,11 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 private const val TAG = "VideoDecoder"
 
@@ -66,6 +66,8 @@ class VideoDecoder(
     private var framesRendered = 0L
     @Volatile
     private var lastLoggedCodecErrorMs = 0L
+    @Volatile
+    private var awaitingKeyframe = false
 
     val framesRenderedCount: Long
         get() = framesRendered
@@ -176,28 +178,43 @@ class VideoDecoder(
             return
         }
         try {
-            val format = MediaFormat.createVideoFormat(currentType.mimeType, 1920, 1080)
-            // Low latency decoding flags for Snapdragon / Android 11+
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            }
-            // 3 MB input buffer accommodating high-detail 3K / 4K IDR keyframes for HEVC, 2 MB for AVC
-            val maxInputSize = if (currentType == VideoCodecType.HEVC) 3 * 1024 * 1024 else 2 * 1024 * 1024
-            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
-
-            if (currentType == VideoCodecType.HEVC) {
-                val csd0 = buildHevcCsd0(vps, sps!!, pps!!)
-                format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
-                log("Configured MediaCodec for HEVC with cached VPS/SPS/PPS (${csd0.size} B in csd-0)")
-            } else {
-                format.setByteBuffer("csd-0", ByteBuffer.wrap(sps!!))
-                format.setByteBuffer("csd-1", ByteBuffer.wrap(pps!!))
-                log("Configured MediaCodec for AVC with cached SPS (${sps.size} B) & PPS (${pps.size} B)")
-            }
+            val formatWithOperatingRate = buildDecoderFormat(
+                codecType = currentType,
+                vps = vps,
+                sps = sps!!,
+                pps = pps!!,
+                includeOperatingRate = true
+            )
+            log(
+                if (currentType == VideoCodecType.HEVC) {
+                    "Configured MediaCodec for HEVC with cached VPS/SPS/PPS (${formatWithOperatingRate.getByteBuffer("csd-0")?.remaining() ?: 0} B in csd-0)"
+                } else {
+                    "Configured MediaCodec for AVC with cached SPS (${sps.size} B) & PPS (${pps.size} B)"
+                }
+            )
             val hasCsd = true
 
             val newCodec = MediaCodec.createDecoderByType(currentType.mimeType)
-            newCodec.configure(format, surface, null, 0)
+            try {
+                newCodec.configure(formatWithOperatingRate, surface, null, 0)
+            } catch (firstEx: Exception) {
+                // Retry without 120fps operating-rate hint for 60Hz-capped SoC decoders
+                log("Decoder rejected KEY_OPERATING_RATE=120 (${firstEx.message}); retrying standard low-latency format")
+                try {
+                    newCodec.reset()
+                    val fallbackFormat = buildDecoderFormat(
+                        codecType = currentType,
+                        vps = vps,
+                        sps = sps,
+                        pps = pps,
+                        includeOperatingRate = false
+                    )
+                    newCodec.configure(fallbackFormat, surface, null, 0)
+                } catch (retryEx: Exception) {
+                    try { newCodec.release() } catch (_: Exception) {}
+                    throw retryEx
+                }
+            }
             newCodec.start()
 
             codec = newCodec
@@ -208,14 +225,16 @@ class VideoDecoder(
             _decoderName.value = newCodec.name
             log("Hardware ${currentType.displayName} Video Decoder started on Surface (${newCodec.name})")
 
-            // Start dedicated input feeding worker
+            // Start dedicated input feeding worker (interruptible blocking take avoids idle poll wakeups)
             inputJob = scope.launch {
                 while (isActive) {
                     val unit = try {
-                        inputQueue.poll(20, TimeUnit.MILLISECONDS)
+                        runInterruptible { inputQueue.take() }
                     } catch (_: InterruptedException) {
                         break
-                    } ?: continue
+                    } catch (e: CancellationException) {
+                        throw e
+                    }
 
                     val c = codec ?: continue
                     if (!isConfigured) continue
@@ -389,18 +408,22 @@ class VideoDecoder(
         }
 
         if (hasKeyframe) {
+            awaitingKeyframe = false
             pendingKeyframe = data.copyOf(length)
             if (reconfigureWithCsdIfNeeded()) {
                 return
             }
-            // Drop stale delta backlog when a fresh IDR keyframe arrives
-            while (inputQueue.size >= 45) {
-                inputQueue.poll()
-            }
+            // Drop stale buffered frames when a fresh IDR keyframe arrives to minimize end-to-end latency
+            inputQueue.clear()
+        } else if (awaitingKeyframe) {
+            // Skip corrupted P/B frames until the requested IDR keyframe arrives cleanly
+            return
         }
 
-        // Bound queue to prevent memory growth or latency spikes during network bursts
-        if (inputQueue.size >= 45 && !hasKeyframe) {
+        // Tighter queue cap (24 frames ~= 400ms @ 60fps) prevents wireless latency buildup; request IDR and resync cleanly
+        if (inputQueue.size >= 24 && !hasKeyframe) {
+            awaitingKeyframe = true
+            inputQueue.clear()
             onRequestKeyframe?.invoke()
             return
         }
@@ -408,6 +431,12 @@ class VideoDecoder(
         val payload = if (length == data.size) data else data.copyOf(length)
         inputQueue.offer(AccessUnit(payload, length, ptsUs, hasKeyframe))
     }
+
+    internal val isAwaitingKeyframeForTest: Boolean
+        get() = awaitingKeyframe
+
+    internal val queuedFrameCountForTest: Int
+        get() = inputQueue.size
 
     fun releaseCodec() {
         val prevCodec: MediaCodec?
@@ -461,8 +490,41 @@ class VideoDecoder(
         return true
     }
 
+    internal fun buildDecoderFormat(
+        codecType: VideoCodecType,
+        vps: ByteArray?,
+        sps: ByteArray,
+        pps: ByteArray,
+        includeOperatingRate: Boolean
+    ): MediaFormat {
+        val format = MediaFormat.createVideoFormat(codecType.mimeType, 1920, 1080)
+        // Low latency & realtime decoding flags for Snapdragon / Android 11+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+        }
+        try {
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0) // 0 = realtime priority
+            if (includeOperatingRate) {
+                format.setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
+            }
+        } catch (_: Exception) {}
+        // 3 MB input buffer accommodating high-detail 3K / 4K IDR keyframes for HEVC, 2 MB for AVC
+        val maxInputSize = if (codecType == VideoCodecType.HEVC) 3 * 1024 * 1024 else 2 * 1024 * 1024
+        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
+
+        if (codecType == VideoCodecType.HEVC) {
+            val csd0 = buildHevcCsd0(vps, sps, pps)
+            format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
+        } else {
+            format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+            format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+        }
+        return format
+    }
+
     @Synchronized
     fun resetSession() {
+        awaitingKeyframe = false
         releaseCodec()
         cachedVps = null
         cachedSps = null

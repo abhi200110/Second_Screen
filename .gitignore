@@ -61,3 +61,7 @@ scratch/
 
 # Mockup & research
 .mockup/
+
+# Local release outputs & APK signature sidecars
+release/
+*.idsig
