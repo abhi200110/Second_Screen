@@ -115,7 +115,7 @@ object WfdShellHelper {
                             })
                         } else {
                             // Standard WFD Sink: setWfdInfo is active, keep channel open permanently.
-                            // The app (com.example.pad2display) handles discoverPeers to avoid system_server WorkSource crash.
+                            // The app (com.example.pad2display) handles discoverPeers / startListening to avoid system_server WorkSource crash.
                             println("[WFD Shell] WFD Sink active! Holding Binder channel open permanently.")
                         }
                     }

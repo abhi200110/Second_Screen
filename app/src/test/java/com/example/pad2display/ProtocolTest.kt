@@ -1123,5 +1123,34 @@ class ProtocolTest {
             decoder.release()
         }
     }
+
+    @Test
+    fun testP2pDiagnosticDataListenAndBeaconDefaults() {
+        val inspection = com.example.pad2display.diagnostic.WfdFrameworkInspectionData(
+            isWifiP2pWfdInfoClassPresent = true,
+            wfdInfoClassMethods = emptyList(),
+            isSetWfdInfoMethodPresent = true,
+            hasConfigureWifiDisplayPermission = false,
+            permissionProtectionLevelNote = "signature",
+            setWfdInfoTestResult = "probe"
+        )
+        val data = com.example.pad2display.diagnostic.P2pDiagnosticData(
+            hasWifiDirectFeature = true,
+            isP2pManagerAvailable = true,
+            p2pState = "ENABLED",
+            isDiscoveryActive = false,
+            thisDeviceName = "OnePlus Pad 2",
+            thisDeviceAddress = "02:00:00:00:00:00",
+            thisDeviceStatus = "AVAILABLE",
+            discoveredPeerCount = 0,
+            peers = emptyList(),
+            connectionInfoSummary = "Disconnected",
+            groupInfoSummary = "No active group",
+            wfdFrameworkInspection = inspection
+        )
+        assertFalse("WFD beacon must default false until verified active", data.isWfdBeaconActive)
+        assertFalse("P2P listen must default false until startListening succeeds", data.isListenActive)
+        assertTrue(data.isLocationEnabled)
+    }
 }
 

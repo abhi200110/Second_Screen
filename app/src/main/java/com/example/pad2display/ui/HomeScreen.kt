@@ -538,9 +538,9 @@ fun HomeScreen(
                             }
                         connectionMode == MirrorConnectionMode.DIRECT_P2P -> {
                             if (isWfdBeaconActive) {
-                                "P2P WFD beacon active (:7236) • Ready for Win + K"
+                                "P2P Listen + WFD Beacon active (:7236) • Ready for Win + K"
                             } else {
-                                "P2P listening (:7236) • Start WfdShellHelper (UID 2000) for Win + K beacon"
+                                "WFD IE inactive • Run tools/enable-wfd-p2p.ps1 (ADB) or use Wi-Fi Router"
                             }
                         }
                         else -> "mDNS (:7250) + RTSP (:7236) • PC Wi-Fi must be Private"

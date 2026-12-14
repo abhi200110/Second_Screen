@@ -979,6 +979,18 @@ sequenceDiagram
   - Verified live on `OnePlus Pad 2 (4a0a11c1)`: zero duplicate `Pad2MiceMulticastLock` entries on Android 16, `MS-MICE` M3 `wfd_video_formats: 40 00 02 1f ...` (`[MS-MICE E2E PASS]`), `Exit` notification PendingIntent present, and `cmd activity stack remove` (`onTaskRemoved`) confirmed zero remaining services, ports (`:7236`/`:7250`), mDNS advertisers, or notifications.
   - **Live Wi-Fi 1080p60 RTP Test**: Streamed `590` Media Foundation H.264 frames (`766` RTP PT=33 UDP packets over Wi-Fi `:19000`); `dumpsys wifi` verified `WifiLock{SecondScreen:WirelessStreamLock type=4}` (`Current operation mode: 4`) actively held mid-stream and completely released on `TEARDOWN`; mDNS advertising paused mid-stream and restored on standby; `c2.qti.avc.decoder` decoded `1920x1088` with `discardFps=0`.
 
+### Direct P2P Listen Mode & WFD Beacon Discovery Fix (`fix/p2p-discovery-wfd-listening`)
+- **P2P Listen Mode & Honest WFD Beacon Reporting ([`P2pDiagnostics.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/diagnostic/P2pDiagnostics.kt), [`MainActivity.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/MainActivity.kt), [`HomeScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/HomeScreen.kt))**:
+  - Added Android 13+ `WifiP2pManager.startListening()` / `stopListening()` and Android 14+ `getListenState()` (`mListenStarted = true`) so the tablet continuously answers Windows `Win + K` 802.11 P2P Probe Requests while `Direct P2P` + `DISCOVERING` (even when dimmed), while pausing active 40s `discoverPeers()` scans off-screen and stopping both immediately on `CONNECTING` / `STREAMING`.
+  - Fixed `configureWfdSink(enable)` `SecurityException` handler: stopped falsely reporting `onResult(true)` when `WfdShellHelper` (`UID 2000`) is inactive; now queries `requestDeviceInfo()` (`inspectDeviceWfdEnabled`) so `isWfdBeaconActive` and UI status accurately distinguish active WFD IE vs missing `UID 2000` helper.
+  - Added `isLocationEnabled` state inspection (`LocationManager.isLocationEnabled`).
+- **One-Command P2P Beacon Helper ([`tools/enable-wfd-p2p.ps1`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/enable-wfd-p2p.ps1))**:
+  - Automatically cleans duplicate `WfdShellHelper` processes, launches a single detached `UID 2000` `app_process` WFD Sink channel, verifies `dumpsys wifip2p` (`mDiscoveryStarted`, `mListenStarted`), and checks PC Miracast drivers + active VPN adapters (`utun*`).
+  - Kept `startListening()` strictly inside the app (`com.example.pad2display`) rather than `WfdShellHelper` (`systemContext`) to prevent `WorkSource` mismatches in `WifiP2pServiceImpl`.
+- **Verification**:
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`74` release unit tests, `0` failures, `0` skipped; `lint` pass).
+  - Live on `OnePlus Pad 2 (4a0a11c1)` + Windows PC: verified `P2P Listen + WFD Beacon active (:7236) • Ready for Win + K` in UI, `mDiscoveryStarted true`, `mListenStarted true`, `app_process` (`UID 2000`) active, and Windows `ProjectionManager.GetDeviceSelector()` (`Win + K`) + `WiFiDirectDevice` watchers both discovered **`OnePlus Pad 2 | addr=66:65:F7:E5:CB:DA | present=True | svcs=Miracast`**.
+
 
 
 
