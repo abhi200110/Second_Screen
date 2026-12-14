@@ -73,6 +73,8 @@ class RtspServer(
 
     var resolutionPreference: com.example.pad2display.media.ResolutionPreference =
         com.example.pad2display.media.ResolutionPreference.FHD_1080P
+    var latencyProfile: com.example.pad2display.media.LatencyProfile =
+        com.example.pad2display.media.LatencyProfile.BALANCED
 
     @Volatile
     var expectedPeerIp: String? = null
@@ -1049,7 +1051,7 @@ class RtspServer(
                     append("microsoft_video_formats: 0000001fffff\r\n")
                 }
                 if (requestBody.contains("microsoft_max_bitrate", ignoreCase = true)) {
-                    append("microsoft_max_bitrate: 50000\r\n")
+                    append("microsoft_max_bitrate: ${latencyProfile.maxBitrateKbps}\r\n")
                 }
             }
         }

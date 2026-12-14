@@ -22,6 +22,7 @@ import com.example.pad2display.MainActivity
 import com.example.pad2display.R
 import com.example.pad2display.media.AudioPlayer
 import com.example.pad2display.media.DEFAULT_RTP_PORT
+import com.example.pad2display.media.LatencyProfile
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.RtpReceiver
 import com.example.pad2display.media.RtpReceiverStats
@@ -116,6 +117,9 @@ class SecondScreenService : Service() {
     private val _resolutionPreference = MutableStateFlow(ResolutionPreference.FHD_1080P)
     val resolutionPreference: StateFlow<ResolutionPreference> = _resolutionPreference.asStateFlow()
 
+    private val _latencyProfile = MutableStateFlow(LatencyProfile.BALANCED)
+    val latencyProfile: StateFlow<LatencyProfile> = _latencyProfile.asStateFlow()
+
     private val _eventLogs = MutableStateFlow<List<String>>(emptyList())
     val eventLogs: StateFlow<List<String>> = _eventLogs.asStateFlow()
 
@@ -186,6 +190,7 @@ class SecondScreenService : Service() {
         _instance.value = this
         shutdownRequested = false
         _resolutionPreference.value = loadSavedResolutionPreference()
+        _latencyProfile.value = loadSavedLatencyProfile()
 
         createNotificationChannel()
         initPipeline()
@@ -361,6 +366,7 @@ class SecondScreenService : Service() {
         videoDecoder = VideoDecoder { logMsg ->
             addLog(logMsg)
         }.apply {
+            setLatencyProfile(_latencyProfile.value)
             onRequestKeyframe = {
                 rtspServer.requestIdrFrame()
             }
@@ -466,6 +472,7 @@ class SecondScreenService : Service() {
             }
         ).apply {
             resolutionPreference = _resolutionPreference.value
+            latencyProfile = _latencyProfile.value
             onUibcNegotiated = { remoteIp, port ->
                 uibcManager.onNegotiated(remoteIp, port)
             }
@@ -710,6 +717,30 @@ class SecondScreenService : Service() {
             .getString(KEY_RESOLUTION_PREF, null)
         return ResolutionPreference.entries.firstOrNull { it.name == savedName }
             ?: ResolutionPreference.FHD_1080P
+    }
+
+    /**
+     * Update active Milestone 14 performance/latency profile and persist across restarts.
+     */
+    fun setLatencyProfile(profile: LatencyProfile) {
+        _latencyProfile.value = profile
+        if (::rtspServer.isInitialized) {
+            rtspServer.latencyProfile = profile
+        }
+        if (::videoDecoder.isInitialized) {
+            videoDecoder.setLatencyProfile(profile)
+        }
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putString(KEY_LATENCY_PROFILE, profile.name)
+        }
+        addLog("Latency profile set to: ${profile.title}")
+    }
+
+    private fun loadSavedLatencyProfile(): LatencyProfile {
+        val savedName = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LATENCY_PROFILE, null)
+        return LatencyProfile.entries.firstOrNull { it.name == savedName }
+            ?: LatencyProfile.BALANCED
     }
 
     @Synchronized
@@ -1002,6 +1033,7 @@ class SecondScreenService : Service() {
         const val CHANNEL_ID = "channel_second_screen_service"
         private const val PREFS_NAME = "secondscreen_prefs"
         private const val KEY_RESOLUTION_PREF = "resolution_preference"
+        private const val KEY_LATENCY_PROFILE = "latency_profile"
 
         const val ACTION_START = "com.example.pad2display.action.START"
         const val ACTION_DISCONNECT = "com.example.pad2display.action.DISCONNECT"
