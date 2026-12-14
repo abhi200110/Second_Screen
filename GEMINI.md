@@ -1060,6 +1060,9 @@ sequenceDiagram
 - **Tests & Verification**:
   - Added `testLatencyProfileFromNameAndQueueResetAfterIdr` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`77` unit tests per variant — `33` in `ProtocolTest`, `10` `AudioTest`, `7` `HevcTest`, `4` `NetworkRecoveryTest`, `6` `StylusTest`, `17` `UibcTest`, `0` failed, `0` skipped; `lint`: `0` errors, `30` pre-existing warnings).
+  - **Live Hardware & `Win + K` E2E Verification (`OnePlus Pad 2` / `4a0a11c1`)**:
+    - Installed `com.example.pad2display.debug`, verified `SecondScreenService` foreground (`foregroundId=1001`), mDNS `_display._tcp` & `_miracast._tcp` on port `7250`, and Settings Latency Profile switching + `secondscreen_prefs.xml` persistence (`ULTRA_LOW_LATENCY` / `BALANCED`).
+    - Confirmed live Windows `Win + K` streaming (`192.168.137.1:7236`, Session `1852069280`, `17,701+` frames displayed via `c2.qti.avc.decoder` with `M16` Keep-Alive probes `200 OK`) and user-verified in-player Rotation Lock, smooth Brightness Slider, and Latency Profile overlay behavior.
 
 
 
