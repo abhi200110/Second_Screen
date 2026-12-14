@@ -103,8 +103,6 @@ fun DeveloperScreen(
     reconnectAttempts: Int = 0,
     streamFps: Int = 60,
     isWfdBeaconActive: Boolean = false,
-    usbTetherIp: String? = null,
-    isAoaConnected: Boolean = false,
     eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
     onClearLogs: () -> Unit = {},
@@ -320,7 +318,6 @@ fun DeveloperScreen(
                             text = when (connectionMode) {
                                 MirrorConnectionMode.INFRASTRUCTURE_MICE -> "MS-MICE"
                                 MirrorConnectionMode.DIRECT_P2P -> "Direct P2P"
-                                MirrorConnectionMode.WIRED_USB -> "Wired USB"
                             },
                             color = LovableTheme.colors.foreground,
                             fontSize = 13.sp,
@@ -435,11 +432,6 @@ fun DeveloperScreen(
                             when (connectionMode) {
                                 MirrorConnectionMode.INFRASTRUCTURE_MICE -> "Wi-Fi Router (MS-MICE)"
                                 MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
-                                MirrorConnectionMode.WIRED_USB -> when {
-                                    isAoaConnected -> "Wired USB (AOA WinUSB)"
-                                    usbTetherIp != null -> "Wired USB (Tether $usbTetherIp)"
-                                    else -> "Wired USB (AOA / Tether / ADB)"
-                                }
                             }
                         )
                         LovableReadout("Source Host", if (isStreaming) rtspState.remoteAddress else "None (Waiting for Cast)")
@@ -447,11 +439,6 @@ fun DeveloperScreen(
                         LovableReadout(
                             "WFD Sink Beacon",
                             when {
-                                connectionMode == MirrorConnectionMode.WIRED_USB -> when {
-                                    isAoaConnected -> "USB AOA 2.0 (SSU2 Bulk Pipe)"
-                                    usbTetherIp != null -> "USB RNDIS ($usbTetherIp :7236/:19001)"
-                                    else -> "USB AOA / RNDIS / ADB (:7236 / :19001)"
-                                }
                                 connectionMode != MirrorConnectionMode.DIRECT_P2P -> "INFRASTRUCTURE"
                                 isWfdBeaconActive -> "ACTIVE (UID 2000 :7236)"
                                 else -> "INACTIVE (Shell Helper needed)"
@@ -483,21 +470,11 @@ fun DeveloperScreen(
                         title = "RTP MEDIA TRANSPORT",
                         modifier = Modifier.weight(1f)
                     ) {
-                        LovableReadout(
-                            "Media Port",
-                            when {
-                                connectionMode == MirrorConnectionMode.WIRED_USB && isAoaConnected -> "USB AOA Bulk"
-                                connectionMode == MirrorConnectionMode.WIRED_USB -> "TCP/${rtpStats.boundPort}"
-                                else -> "UDP/${rtpStats.boundPort}"
-                            }
-                        )
+                        LovableReadout("Media Port", "UDP/${rtpStats.boundPort}")
                         LovableReadout("Packets Received", "${rtpStats.packetsReceived}")
                         LovableReadout("Data Ingest", "$mbsReceived MB")
                         LovableReadout("Live Bitrate", "${rtpStats.bitrateMbps} Mbps")
-                        LovableReadout(
-                            "Payload Type",
-                            if (connectionMode == MirrorConnectionMode.WIRED_USB) "Framed MPEG-TS (USB)" else "PT=33 (MPEG-TS)"
-                        )
+                        LovableReadout("Payload Type", "PT=33 (MPEG-TS)")
                     }
 
                     // Group 4: Hardware Decoder

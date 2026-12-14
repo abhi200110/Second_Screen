@@ -1,6 +1,5 @@
 package com.example.pad2display
 
-import com.example.pad2display.media.AoaMultiplexer
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.RtpReceiver
 import com.example.pad2display.media.TsDemuxer
@@ -150,7 +149,7 @@ class ProtocolTest {
     @Test
     fun testMirrorConnectionModes() {
         val modes = com.example.pad2display.service.MirrorConnectionMode.entries
-        assertEquals(3, modes.size)
+        assertEquals(2, modes.size)
 
         val mice = com.example.pad2display.service.MirrorConnectionMode.INFRASTRUCTURE_MICE
         assertTrue("MICE mode title must contain MS-MICE", mice.title.contains("MS-MICE"))
@@ -159,10 +158,6 @@ class ProtocolTest {
         val p2p = com.example.pad2display.service.MirrorConnectionMode.DIRECT_P2P
         assertTrue("P2P mode title must contain Wi-Fi Direct", p2p.title.contains("Wi-Fi Direct"))
         assertEquals("OFFLINE", p2p.badge)
-
-        val usb = com.example.pad2display.service.MirrorConnectionMode.WIRED_USB
-        assertTrue("USB mode title must contain USB", usb.title.contains("USB"))
-        assertEquals("WIRED", usb.badge)
     }
 
     @Test
@@ -615,123 +610,7 @@ class ProtocolTest {
     }
 
     @Test
-    fun testTcpMediaReceiverLoopbackFramingAndValidation() {
-        val port = ServerSocket(0).use { it.localPort }
-        val receiver = com.example.pad2display.media.TcpMediaReceiver(port = port, bindHost = "127.0.0.1")
-        val deliveredLengths = java.util.Collections.synchronizedList(mutableListOf<Int>())
-        receiver.onDataPacket = { data, offset, len ->
-            if (len >= 1 && data[offset] == 0x47.toByte()) {
-                deliveredLengths.add(len)
-            }
-        }
-
-        try {
-            receiver.start()
-            val deadline = System.currentTimeMillis() + 3000
-            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) {
-                Thread.sleep(25)
-            }
-            assertTrue("TcpMediaReceiver must start on loopback", receiver.stats.value.isRunning)
-
-            java.net.Socket("127.0.0.1", port).use { sock ->
-                sock.tcpNoDelay = true
-                val out = sock.getOutputStream()
-                val tsChunk = ByteArray(188 * 2).apply {
-                    this[0] = 0x47.toByte()
-                    this[188] = 0x47.toByte()
-                }
-                val len = tsChunk.size
-                out.write(byteArrayOf(
-                    ((len ushr 24) and 0xFF).toByte(),
-                    ((len ushr 16) and 0xFF).toByte(),
-                    ((len ushr 8) and 0xFF).toByte(),
-                    (len and 0xFF).toByte()
-                ))
-                out.write(tsChunk)
-                out.flush()
-
-                val rxDeadline = System.currentTimeMillis() + 2000
-                while (deliveredLengths.isEmpty() && System.currentTimeMillis() < rxDeadline) {
-                    Thread.sleep(20)
-                }
-                assertEquals(1, deliveredLengths.size)
-                assertEquals(376, deliveredLengths[0])
-            }
-        } finally {
-            receiver.release()
-        }
-    }
-
-    @Test
-    fun testTcpMediaReceiverPeerAdmissionAndFastReconnect() {
-        val loopback = java.net.InetAddress.getByName("127.0.0.1")
-        val lanPeer = java.net.InetAddress.getByName("192.168.1.50")
-        val usbPeer = java.net.InetAddress.getByName("192.168.42.100")
-
-        assertTrue(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(loopback, null))
-        assertFalse(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(lanPeer, null))
-        assertFalse(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(lanPeer, "192.168.42.100"))
-        assertTrue(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(usbPeer, "192.168.42.100"))
-        assertEquals(
-            "fe80::1",
-            com.example.pad2display.media.TcpMediaReceiver.normalizeHostAddress("fe80::1%rndis0")
-        )
-
-        val port = ServerSocket(0).use { it.localPort }
-        val receiver = com.example.pad2display.media.TcpMediaReceiver(port = port, bindHost = "127.0.0.1")
-        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
-        receiver.onDataPacket = { _, _, len -> delivered.add(len) }
-
-        try {
-            receiver.start()
-            val deadline = System.currentTimeMillis() + 3000
-            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) {
-                Thread.sleep(25)
-            }
-            assertTrue(receiver.stats.value.isRunning)
-
-            // Silent half-open client 1 holds read loop until resetClient() unblocks accept()
-            java.net.Socket("127.0.0.1", port).use { silentClient ->
-                assertTrue(silentClient.isConnected)
-                Thread.sleep(100)
-                receiver.resetClient()
-                Thread.sleep(100)
-
-                java.net.Socket("127.0.0.1", port).use { activeClient ->
-                    val out = activeClient.getOutputStream()
-                    val chunk = ByteArray(188).apply { this[0] = 0x47.toByte() }
-                    out.write(byteArrayOf(0, 0, 0, 188.toByte()))
-                    out.write(chunk)
-                    out.flush()
-
-                    val rxDeadline = System.currentTimeMillis() + 2000
-                    while (delivered.isEmpty() && System.currentTimeMillis() < rxDeadline) {
-                        Thread.sleep(20)
-                    }
-                    assertEquals(1, delivered.size)
-                    assertEquals(188, delivered[0])
-                }
-            }
-        } finally {
-            receiver.release()
-        }
-    }
-
-    @Test
-    fun testNetworkMonitorUsbTetherHelpers() {
-        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("rndis0"))
-        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("ncm0"))
-        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("usb0"))
-        assertTrue(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("usbp2p0"))
-
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("rmnet_usb0"))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("tun0"))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("tap0"))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("veth0"))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("wlan0"))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("p2p0"))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isUsbTetherInterfaceName("dummy0"))
-
+    fun testNetworkMonitorLoopbackAndSubnetHelpers() {
         assertNull(com.example.pad2display.service.NetworkMonitor.findLocalAddressForDestination("127.0.0.1"))
         assertNull(com.example.pad2display.service.NetworkMonitor.findLocalAddressForDestination("::1"))
 
@@ -740,25 +619,12 @@ class ProtocolTest {
         val c = java.net.InetAddress.getByName("192.168.42.200") as java.net.Inet4Address
         assertTrue(com.example.pad2display.service.NetworkMonitor.isInSameIpv4Subnet(a, b, 24))
         assertFalse(com.example.pad2display.service.NetworkMonitor.isInSameIpv4Subnet(b, c, 25))
-        assertTrue(com.example.pad2display.service.NetworkMonitor.isLocalUsbTetherAddress(java.net.InetAddress.getByName("127.0.0.1")))
-        assertFalse(com.example.pad2display.service.NetworkMonitor.isLocalUsbTetherAddress(java.net.InetAddress.getByName("198.51.100.42")))
     }
 
     @Test
-    fun testRtspWiredUsbPeerGuardAndPresentationUrlScope() {
+    fun testRtspPresentationUrlScope() {
         val server = RtspServer(context = null)
         try {
-            assertTrue(server.isAllowedWiredUsbPeer(java.net.InetAddress.getByName("127.0.0.1")))
-            assertFalse(server.isAllowedWiredUsbPeer(java.net.InetAddress.getByName("198.51.100.42")))
-            assertFalse(server.isAllowedWiredUsbPeer(java.net.InetAddress.getByName("192.168.42.100"), java.net.InetAddress.getByName("198.51.100.1")))
-            assertFalse(server.isAllowedWiredUsbPeer(null))
-
-            assertFalse(com.example.pad2display.media.TcpMediaReceiver.isAllowedPeerAddress(
-                addr = java.net.InetAddress.getByName("192.168.42.100"),
-                expectedSenderIp = "192.168.42.100",
-                localAddr = java.net.InetAddress.getByName("198.51.100.1")
-            ))
-
             assertTrue(server.isAllowedPresentationUrl("rtsp://127.0.0.1/wfd1.0/streamid=0", "127.0.0.1"))
             assertTrue(server.isAllowedPresentationUrl("rtsp://192.168.42.100/wfd1.0/streamid=0", "192.168.42.100"))
             assertFalse(server.isAllowedPresentationUrl("rtsp://127.0.0.1/wfd1.0/streamid=0", "192.168.42.100"))
@@ -770,7 +636,7 @@ class ProtocolTest {
     }
 
     @Test
-    fun testRtspCleanTeardownAndUsbSetupTransportAndLargeTcpFrame() {
+    fun testRtspCleanTeardownAndUdpSetupTransport() {
         var cleanTeardownCount = 0
         var unexpectedStopCount = 0
         var negotiatedTransportLine = ""
@@ -778,7 +644,6 @@ class ProtocolTest {
             defaultPort = 0,
             onStreamStopped = { unexpectedStopCount++ }
         ).apply {
-            isWiredUsbMode = true
             onCleanTeardown = { cleanTeardownCount++ }
         }
 
@@ -796,7 +661,7 @@ class ProtocolTest {
                 val out = client.getOutputStream()
                 val reader = client.getInputStream().bufferedReader()
 
-                // Send M5 Trigger SETUP so Sink dispatches M6 SETUP with USB TCP transport
+                // Send M5 Trigger SETUP so Sink dispatches M6 SETUP with standard WFD UDP transport
                 val body = "wfd_trigger_method: SETUP\r\n"
                 val m5 = "SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${body.length}\r\n\r\n$body"
                 out.write(m5.toByteArray())
@@ -811,8 +676,8 @@ class ProtocolTest {
                     }
                 }
                 assertTrue(
-                    "Wired USB M6 SETUP must request RTP/AVP/TCP client_port=19001, got: $negotiatedTransportLine",
-                    negotiatedTransportLine.contains("RTP/AVP/TCP;unicast;client_port=19001")
+                    "M6 SETUP must request RTP/AVP/UDP client_port=19000, got: $negotiatedTransportLine",
+                    negotiatedTransportLine.contains("RTP/AVP/UDP;unicast;client_port=19000")
                 )
 
                 // Send clean TEARDOWN
@@ -829,123 +694,6 @@ class ProtocolTest {
         } finally {
             server.release()
         }
-
-        // Verify >256 KB USB TCP frame (e.g. 300 KB dense keyframe) succeeds up to 1 MB cap
-        val tcpPort = ServerSocket(0).use { it.localPort }
-        val rx = com.example.pad2display.media.TcpMediaReceiver(port = tcpPort, bindHost = "127.0.0.1")
-        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
-        rx.onDataPacket = { _, _, len -> delivered.add(len) }
-        try {
-            rx.start()
-            val deadline = System.currentTimeMillis() + 2000
-            while (!rx.stats.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
-            java.net.Socket("127.0.0.1", tcpPort).use { s ->
-                val largeChunk = ByteArray(188 * 1600) { i -> if (i % 188 == 0) 0x47 else 0 } // 300,800 B (>256 KB)
-                val len = largeChunk.size
-                val out = s.getOutputStream()
-                out.write(byteArrayOf(
-                    ((len ushr 24) and 0xFF).toByte(),
-                    ((len ushr 16) and 0xFF).toByte(),
-                    ((len ushr 8) and 0xFF).toByte(),
-                    (len and 0xFF).toByte()
-                ))
-                out.write(largeChunk)
-                out.flush()
-                val rxDeadline = System.currentTimeMillis() + 2000
-                while (delivered.isEmpty() && System.currentTimeMillis() < rxDeadline) Thread.sleep(20)
-                assertEquals(listOf(len), delivered)
-            }
-        } finally {
-            rx.release()
-        }
-    }
-
-    @Test
-    fun testAoaMultiplexerRoundTripZlpAndValidation() {
-        val baos = java.io.ByteArrayOutputStream()
-        val rtspPayload = "OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray(StandardCharsets.UTF_8)
-        val mediaPayload = ByteArray(188 * 400) { i -> if (i % 188 == 0) 0x47 else (i and 0x7F).toByte() }
-        val uibcPayload = byteArrayOf(0x00, 0x01, 0x00, 0x0B, 0x00, 0x03, 0x00, 0x00, 0x08, 0x01, 0x02)
-        val ctrlPayload = "TEARDOWN".toByteArray(StandardCharsets.UTF_8)
-
-        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_RTSP, rtspPayload)
-        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_MEDIA, mediaPayload)
-        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_UIBC, uibcPayload)
-        AoaMultiplexer.writeFrame(baos, AoaMultiplexer.CHANNEL_CONTROL, ctrlPayload)
-
-        val rawBytes = baos.toByteArray()
-        // Custom InputStream simulating chunked USB bulk transfers and USB ZLPs (read returning 0)
-        val zlpStream = object : java.io.InputStream() {
-            private var pos = 0
-            private var injectZero = true
-            override fun read(): Int = if (pos < rawBytes.size) rawBytes[pos++].toInt() and 0xFF else -1
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (pos >= rawBytes.size) return -1
-                if (injectZero && pos > 12) {
-                    injectZero = false
-                    return 0
-                }
-                val chunk = minOf(len, 17, rawBytes.size - pos)
-                System.arraycopy(rawBytes, pos, b, off, chunk)
-                pos += chunk
-                return chunk
-            }
-        }
-
-        val f1 = AoaMultiplexer.readFrame(zlpStream)
-        val f2 = AoaMultiplexer.readFrame(zlpStream)
-        val f3 = AoaMultiplexer.readFrame(zlpStream)
-        val f4 = AoaMultiplexer.readFrame(zlpStream)
-        val fEof = AoaMultiplexer.readFrame(zlpStream)
-
-        assertNotNull(f1)
-        assertNotNull(f2)
-        assertNotNull(f3)
-        assertNotNull(f4)
-        assertNull("Clean EOF after frames must return null", fEof)
-
-        assertEquals(AoaMultiplexer.CHANNEL_RTSP, f1!!.channel)
-        assertTrue(rtspPayload.contentEquals(f1.payload))
-        assertEquals(AoaMultiplexer.CHANNEL_MEDIA, f2!!.channel)
-        assertTrue(mediaPayload.contentEquals(f2.payload))
-        assertEquals(AoaMultiplexer.CHANNEL_UIBC, f3!!.channel)
-        assertTrue(uibcPayload.contentEquals(f3.payload))
-        assertEquals(AoaMultiplexer.CHANNEL_CONTROL, f4!!.channel)
-        assertTrue(ctrlPayload.contentEquals(f4.payload))
-
-        // Invalid magic rejection
-        val badMagic = byteArrayOf(0x00, 0x00, 0x00, 0x00, AoaMultiplexer.CHANNEL_RTSP, 0, 0, 0, 0, 1, 0x41)
-        var threwMagic = false
-        try {
-            AoaMultiplexer.readFrame(java.io.ByteArrayInputStream(badMagic))
-        } catch (_: java.io.IOException) {
-            threwMagic = true
-        }
-        assertTrue("Invalid SSU2 magic must be rejected", threwMagic)
-
-        // Per-channel max length cap enforcement (>64KB on CH_RTSP, >4KB on CH_CONTROL)
-        val oversizedRtspHeader = byteArrayOf(
-            AoaMultiplexer.MAGIC_0, AoaMultiplexer.MAGIC_1, AoaMultiplexer.MAGIC_2, AoaMultiplexer.MAGIC_3,
-            AoaMultiplexer.CHANNEL_RTSP, 0x00, 0x00, 0x01, 0x00, 0x01 // 65537 bytes > 64KB cap
-        )
-        var threwCap = false
-        try {
-            AoaMultiplexer.readFrame(java.io.ByteArrayInputStream(oversizedRtspHeader))
-        } catch (_: java.io.IOException) {
-            threwCap = true
-        }
-        assertTrue("Oversized CH_RTSP frame must be rejected", threwCap)
-
-        // Truncated payload rejection
-        val validFrame = AoaMultiplexer.encodeFrame(AoaMultiplexer.CHANNEL_CONTROL, "HELLO".toByteArray())
-        val truncated = validFrame.copyOf(validFrame.size - 2)
-        var threwTruncated = false
-        try {
-            AoaMultiplexer.readFrame(java.io.ByteArrayInputStream(truncated))
-        } catch (_: java.io.IOException) {
-            threwTruncated = true
-        }
-        assertTrue("Truncated SSU2 payload must throw", threwTruncated)
     }
 
     @Test
