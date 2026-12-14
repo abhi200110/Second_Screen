@@ -1064,6 +1064,15 @@ sequenceDiagram
     - Installed `com.example.pad2display.debug`, verified `SecondScreenService` foreground (`foregroundId=1001`), mDNS `_display._tcp` & `_miracast._tcp` on port `7250`, and Settings Latency Profile switching + `secondscreen_prefs.xml` persistence (`ULTRA_LOW_LATENCY` / `BALANCED`).
     - Confirmed live Windows `Win + K` streaming (`192.168.137.1:7236`, Session `1852069280`, `17,701+` frames displayed via `c2.qti.avc.decoder` with `M16` Keep-Alive probes `200 OK`) and user-verified in-player Rotation Lock, smooth Brightness Slider, and Latency Profile overlay behavior.
 
+### Production Release v1.6.0: In-Player Display Controls & Latency Profiles (`fix/release-v1.6.0`)
+- **Version**: `1.6.0` (`versionCode = 8` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.6.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.6.0)
+- **Summary of Release Changes**:
+  - **In-Player Display Controls (M13)**: Fullscreen Rotation Lock (`Auto`, `Landscape`, `Reverse Landscape`, `Portrait`) and window-scoped Brightness Slider (`0.05f..1.0f` seeded from system brightness + `Auto` reset) with leak-free `LaunchedEffect` / `DisposableEffect` teardown.
+  - **Latency Profiles (M14)**: `Ultra-Low Latency` (`4` frames / `25 Mbps`), `Balanced` (`16` frames / `35 Mbps`), and `Quality (3K)` (`36` frames / `50 Mbps`) persisted in `secondscreen_prefs`, lock-free `queueStateLock` trimming in `VideoDecoder`, and `[MS-WFDPE]` `microsoft_max_bitrate` M3 negotiation.
+  - **Verification**: `77` unit tests passing per variant (`0` skipped, `0` failed), `0` lint errors, and confirmed live `OnePlus Pad 2` + Windows `Win + K` E2E streaming.
+
 
 
 
