@@ -85,9 +85,14 @@ class RtpReceiver(
         }
 
         receiveJob = scope.launch {
-            try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
-            } catch (_: Throwable) {}
+            val tid = Process.myTid()
+            val previousPriority = try {
+                Process.getThreadPriority(tid).also {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                }
+            } catch (_: Throwable) {
+                null
+            }
             var totalPackets = 0L
             var totalBytes = 0L
             var windowBytes = 0L
@@ -174,6 +179,11 @@ class RtpReceiver(
                     log("RTP Receiver exception: ${e.message}")
                 }
             } finally {
+                if (previousPriority != null) {
+                    try {
+                        Process.setThreadPriority(tid, previousPriority)
+                    } catch (_: Throwable) {}
+                }
                 synchronized(this@RtpReceiver) {
                     if (socket === s) {
                         try { s.close() } catch (_: Exception) {}

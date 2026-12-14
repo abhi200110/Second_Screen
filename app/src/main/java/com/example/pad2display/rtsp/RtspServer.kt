@@ -429,6 +429,8 @@ class RtspServer(
                     context?.let { ctx ->
                         try {
                             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                            // Synchronous P2P network lookup remains required across API 26-30 during retry loop
+                            @Suppress("DEPRECATION")
                             cm?.allNetworks?.forEach { net ->
                                 val lp = cm.getLinkProperties(net)
                                 if (lp?.interfaceName?.contains("p2p") == true) {

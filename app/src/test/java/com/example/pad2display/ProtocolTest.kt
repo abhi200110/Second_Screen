@@ -1152,5 +1152,41 @@ class ProtocolTest {
         assertFalse("P2P listen must default false until startListening succeeds", data.isListenActive)
         assertTrue(data.isLocationEnabled)
     }
+
+    @Test
+    fun testServiceResumeFromShutdownRestoresForegroundWatchdogAndDiscoverable() {
+        val afterShutdown = com.example.pad2display.service.SecondScreenService.resolveServiceResume(
+            shutdownPending = true,
+            watchdogActive = false
+        )
+        assertTrue(afterShutdown.restoreDiscoverable)
+        assertTrue(afterShutdown.restartNotification)
+        assertTrue(afterShutdown.restartWatchdog)
+
+        val normalActive = com.example.pad2display.service.SecondScreenService.resolveServiceResume(
+            shutdownPending = false,
+            watchdogActive = true
+        )
+        assertFalse(normalActive.restoreDiscoverable)
+        assertFalse(normalActive.restartNotification)
+        assertFalse(normalActive.restartWatchdog)
+    }
+
+    @Test
+    fun testWfdFallbackStatusReportsActiveShellBeaconWhenAppDisables() {
+        val (okHeld, msgHeld) = com.example.pad2display.diagnostic.P2pDiagnosticsController
+            .formatWfdStatusAfterSecurityException(enable = false, realEnabled = true)
+        assertTrue(okHeld)
+        assertTrue(msgHeld.contains("Shell helper", ignoreCase = true))
+
+        val (okOff, msgOff) = com.example.pad2display.diagnostic.P2pDiagnosticsController
+            .formatWfdStatusAfterSecurityException(enable = false, realEnabled = false)
+        assertTrue(okOff)
+        assertTrue(msgOff.contains("disabled", ignoreCase = true))
+
+        val (okMissing, _) = com.example.pad2display.diagnostic.P2pDiagnosticsController
+            .formatWfdStatusAfterSecurityException(enable = true, realEnabled = false)
+        assertFalse(okMissing)
+    }
 }
 

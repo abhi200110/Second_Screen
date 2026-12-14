@@ -18,6 +18,8 @@ object WfdShellHelper {
     fun main(args: Array<String>) {
         println("=== Pad2WirelessDisplay WFD Shell Helper (UID 2000) ===")
         try {
+            // Standalone app_process entrypoint must prepare main looper before ActivityThread.systemMain()
+            @Suppress("DEPRECATION")
             Looper.prepareMainLooper()
 
             val activityThreadClass = Class.forName("android.app.ActivityThread")

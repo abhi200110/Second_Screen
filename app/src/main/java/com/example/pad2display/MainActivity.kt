@@ -78,10 +78,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Keep passive P2P Listen mode + WFD verification active whenever Direct P2P + Discoverable + DISCOVERING.
-                // Run active 40s discoverPeers() scans only while Activity is in foreground to avoid idle radio drain
-                // and immediately stop both listen & scan during CONNECTING / NEGOTIATING / STREAMING.
-                LaunchedEffect(activeMode, isDiscoverableEnabled, connectionState, isActivityStarted, service) {
+                // Keep passive P2P Listen mode + WFD verification active whenever Direct P2P + Discoverable + DISCOVERING,
+                // without churning on screen sleep/wake transitions; stop immediately during CONNECTING / NEGOTIATING / STREAMING.
+                LaunchedEffect(activeMode, isDiscoverableEnabled, connectionState, service) {
                     if (isDiscoverableEnabled &&
                         activeMode == MirrorConnectionMode.DIRECT_P2P &&
                         connectionState == ConnectionState.DISCOVERING
@@ -92,30 +91,37 @@ class MainActivity : ComponentActivity() {
                         p2pController.startListening { _, msg ->
                             service?.addLog("P2P Listen: $msg")
                         }
-                        if (isActivityStarted) {
-                            p2pController.startDiscovery { _, msg ->
-                                service?.addLog("P2P Discovery: $msg")
-                            }
-                            p2pController.refreshDiagnostics()
-                            while (true) {
-                                delay(40000)
-                                p2pController.startDiscovery { success, msg ->
-                                    if (!success && !msg.contains("BUSY", ignoreCase = true)) {
-                                        service?.addLog("P2P Discovery Refresh: $msg")
-                                    }
-                                }
-                                p2pController.refreshDiagnostics()
-                            }
-                        } else {
-                            p2pController.stopDiscovery { _, _ -> }
-                            p2pController.refreshDiagnostics()
-                        }
+                        p2pController.refreshDiagnostics()
                     } else {
-                        p2pController.stopDiscovery { _, _ -> }
                         p2pController.stopListening { _, _ -> }
                         if (!isDiscoverableEnabled || activeMode != MirrorConnectionMode.DIRECT_P2P) {
                             p2pController.configureWfdSink(false) { _, _ -> }
                         }
+                    }
+                }
+
+                // Run active 40s discoverPeers() scans only while Activity is started to minimize idle radio drain.
+                LaunchedEffect(activeMode, isDiscoverableEnabled, connectionState, isActivityStarted, service) {
+                    if (isDiscoverableEnabled &&
+                        activeMode == MirrorConnectionMode.DIRECT_P2P &&
+                        connectionState == ConnectionState.DISCOVERING &&
+                        isActivityStarted
+                    ) {
+                        p2pController.startDiscovery { _, msg ->
+                            service?.addLog("P2P Discovery: $msg")
+                        }
+                        p2pController.refreshDiagnostics()
+                        while (true) {
+                            delay(40000)
+                            p2pController.startDiscovery { success, msg ->
+                                if (!success && !msg.contains("BUSY", ignoreCase = true)) {
+                                    service?.addLog("P2P Discovery Refresh: $msg")
+                                }
+                            }
+                            p2pController.refreshDiagnostics()
+                        }
+                    } else {
+                        p2pController.stopDiscovery { _, _ -> }
                     }
                 }
 
