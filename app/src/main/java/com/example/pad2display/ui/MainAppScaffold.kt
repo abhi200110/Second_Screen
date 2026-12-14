@@ -114,39 +114,52 @@ fun MainAppScaffold(
         }
     }
 
-    // Apply rotation lock and window-scoped brightness strictly while Fullscreen Player is active
+    // Apply rotation lock and window-scoped brightness strictly while Fullscreen Player is active.
+    // Keep updates in LaunchedEffect so slider/rotation changes never trigger onDispose mid-drag.
     val isPlayerVisible = isFullscreenPlayerOpen && isStreaming
-    DisposableEffect(context, isPlayerVisible, rotationLock) {
-        val activity = context as? Activity
-        if (activity != null && isPlayerVisible) {
-            activity.requestedOrientation = when (rotationLock) {
+    LaunchedEffect(context, isPlayerVisible, rotationLock) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val targetOrientation = if (isPlayerVisible) {
+            when (rotationLock) {
                 DisplayRotationLock.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 DisplayRotationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 DisplayRotationLock.REVERSE_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
                 DisplayRotationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (activity.requestedOrientation != targetOrientation) {
+            activity.requestedOrientation = targetOrientation
         }
     }
 
-    DisposableEffect(context, isPlayerVisible, playerBrightness) {
-        val window = (context as? Activity)?.window
-        if (window != null) {
-            val lp = window.attributes
-            lp.screenBrightness = if (isPlayerVisible && playerBrightness != null) {
-                playerBrightness!!.coerceIn(0.05f, 1.0f)
-            } else {
-                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            }
+    LaunchedEffect(context, isPlayerVisible, playerBrightness) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val lp = window.attributes
+        val targetBrightness = if (isPlayerVisible && playerBrightness != null) {
+            playerBrightness!!.coerceIn(0.05f, 1.0f)
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        if (lp.screenBrightness != targetBrightness) {
+            lp.screenBrightness = targetBrightness
             window.attributes = lp
         }
+    }
+
+    DisposableEffect(context, isPlayerVisible) {
+        val activity = context as? Activity
         onDispose {
-            if (window != null) {
-                val lp = window.attributes
-                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                window.attributes = lp
+            if (activity != null) {
+                if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                val lp = activity.window.attributes
+                if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    activity.window.attributes = lp
+                }
             }
         }
     }

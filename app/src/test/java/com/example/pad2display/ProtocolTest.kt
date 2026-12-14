@@ -1014,5 +1014,49 @@ class ProtocolTest {
         assertTrue(locks.contains(com.example.pad2display.media.DisplayRotationLock.REVERSE_LANDSCAPE))
         assertTrue(locks.contains(com.example.pad2display.media.DisplayRotationLock.PORTRAIT))
     }
+
+    @Test
+    fun testLatencyProfileFromNameAndQueueResetAfterIdr() {
+        assertEquals(
+            com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY,
+            com.example.pad2display.media.LatencyProfile.fromName("ULTRA_LOW_LATENCY")
+        )
+        assertEquals(
+            com.example.pad2display.media.LatencyProfile.QUALITY,
+            com.example.pad2display.media.LatencyProfile.fromName("QUALITY")
+        )
+        assertEquals(
+            com.example.pad2display.media.LatencyProfile.BALANCED,
+            com.example.pad2display.media.LatencyProfile.fromName(null)
+        )
+        assertEquals(
+            com.example.pad2display.media.LatencyProfile.BALANCED,
+            com.example.pad2display.media.LatencyProfile.fromName("INVALID_PROFILE")
+        )
+
+        val decoder = VideoDecoder()
+        try {
+            val pFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x41, 0x9A.toByte(), 0x22)
+            val idrFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte(), 0x84.toByte())
+
+            for (i in 0 until 6) {
+                decoder.decodeAccessUnit(pFrame, pFrame.size, i * 16_666L)
+            }
+            decoder.setLatencyProfile(com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY)
+            assertTrue(decoder.isAwaitingKeyframeForTest)
+            assertEquals(0, decoder.queuedFrameCountForTest)
+
+            // Subsequent P-frames stay gated until IDR arrives
+            decoder.decodeAccessUnit(pFrame, pFrame.size, 7 * 16_666L)
+            assertEquals(0, decoder.queuedFrameCountForTest)
+
+            // Fresh IDR clears awaitingKeyframe and queues cleanly under new profile
+            decoder.decodeAccessUnit(idrFrame, idrFrame.size, 8 * 16_666L)
+            assertFalse(decoder.isAwaitingKeyframeForTest)
+            assertEquals(1, decoder.queuedFrameCountForTest)
+        } finally {
+            decoder.release()
+        }
+    }
 }
 

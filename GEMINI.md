@@ -1047,8 +1047,19 @@ sequenceDiagram
   - Added Latency Profile, Rotation Lock, and Brightness controls in a 2-row compact glassmorphic overlay (pausing auto-hide while interacting) plus a **Latency Profile** selector in `SettingsScreen`.
 - **Tests & Verification**:
   - Added `testLatencyProfileThresholdsAndLiveQueueTrim`, `testRtspMicrosoftMaxBitrateReflectsLatencyProfile`, and `testDisplayRotationLockEntriesComplete` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
-  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in Debug & Release, `0` failures, `0` skipped; `lint` `0` errors).
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) / `76` total per variant, `0` skipped, `0` failures; `lint` `0` errors).
   - Live `Win + K` `com.example.pad2display` stream was active on `OnePlus Pad 2 (4a0a11c1)` at verification time; left undisturbed so hardware UI testing of the new player overlay awaits restarting onto the new build.
+
+### M13–M14 Code Review Remediation (`fix/m13-m14-review-fixes`)
+- **UI Side-Effect & Brightness Fixes ([`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt))**:
+  - **F-01**: Separated `LaunchedEffect(context, isPlayerVisible, rotationLock)` and `LaunchedEffect(context, isPlayerVisible, playerBrightness)` from `DisposableEffect(context, isPlayerVisible)` so dragging the in-player brightness slider or changing rotation lock never triggers `onDispose` (`BRIGHTNESS_OVERRIDE_NONE` / `SCREEN_ORIENTATION_UNSPECIFIED`) mid-drag.
+  - **F-04**: Replaced hardcoded `0.7f` brightness fallback when transitioning from `"Auto"` with `readCurrentScreenBrightness(context)` (`Settings.System.SCREEN_BRIGHTNESS / 255f`, `0.5f` safe fallback) and increased the Material 3 `Slider` height from `28.dp` to `36.dp` to prevent vertical thumb clipping.
+- **Decoder Lock-Free Profile Switching & Honesty Copy ([`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt), [`ResolutionPreference.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/ResolutionPreference.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
+  - **F-02**: Replaced `@Synchronized` on `VideoDecoder.setLatencyProfile()` with a dedicated lightweight `queueStateLock` guarding `awaitingKeyframe` / `inputQueue` transitions across `setLatencyProfile()`, `decodeAccessUnit()`, and `releaseCodec()`, preventing UI-thread contention against `MediaCodec` lifecycle operations while invoking `onRequestKeyframe` outside locks.
+  - **F-03 / F-05**: Clarified in `LatencyProfile.description`, the player Latency dropdown, and active-session service logs that queue cap updates immediately while M3 `microsoft_max_bitrate` (`25` / `35` / `50 Mbps`) applies on next connect; added `LatencyProfile.fromName()` fallback helper for `loadSavedLatencyProfile()`.
+- **Tests & Verification**:
+  - Added `testLatencyProfileFromNameAndQueueResetAfterIdr` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
+  - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`77` unit tests per variant — `33` in `ProtocolTest`, `10` `AudioTest`, `7` `HevcTest`, `4` `NetworkRecoveryTest`, `6` `StylusTest`, `17` `UibcTest`, `0` failed, `0` skipped; `lint`: `0` errors, `30` pre-existing warnings).
 
 
 

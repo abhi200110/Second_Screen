@@ -134,24 +134,29 @@ enum class LatencyProfile(
     ULTRA_LOW_LATENCY(
         title = "Ultra-Low Latency",
         shortLabel = "Low Latency",
-        description = "Minimal decoder queue (4 frames) for gaming & stylus",
+        description = "Minimal queue (4 frames) for gaming & stylus • 25 Mbps cap on connect",
         maxQueueFrames = 4,
         maxBitrateKbps = 25_000
     ),
     BALANCED(
         title = "Balanced",
         shortLabel = "Balanced",
-        description = "Smooth wireless cadence (16 frames) for desktop work",
+        description = "Smooth wireless cadence (16 frames) • 35 Mbps cap on connect",
         maxQueueFrames = 16,
         maxBitrateKbps = 35_000
     ),
     QUALITY(
         title = "Quality (3K)",
         shortLabel = "Quality",
-        description = "Deep jitter buffer (36 frames) & 50 Mbps 3K fidelity",
+        description = "Deep jitter buffer (36 frames) • 50 Mbps 3K cap on connect",
         maxQueueFrames = 36,
         maxBitrateKbps = 50_000
-    )
+    );
+
+    companion object {
+        fun fromName(name: String?): LatencyProfile =
+            entries.firstOrNull { it.name == name } ?: BALANCED
+    }
 }
 
 /**
