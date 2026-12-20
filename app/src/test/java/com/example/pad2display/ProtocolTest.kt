@@ -586,7 +586,7 @@ class ProtocolTest {
 
             client.connectAsClient("127.0.0.1", mockSource.localPort, maxRetries = 5, retryDelayMs = 100)
             val deadline = System.currentTimeMillis() + 3000
-            while (!client.serverState.value.isConnected && System.currentTimeMillis() < deadline) {
+            while ((!client.serverState.value.isConnected || acceptedSockets.isEmpty()) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(25)
             }
             assertTrue("RTSP client must connect to loopback source", client.serverState.value.isConnected)

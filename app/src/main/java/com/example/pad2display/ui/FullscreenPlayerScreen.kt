@@ -212,6 +212,7 @@ fun FullscreenPlayerScreen(
                         var downX = 0f
                         var downY = 0f
                         var isDragging = false
+                        var longPressTriggered = false
                         var lastTapTime = 0L
                         var lastTapNx = 0
                         var lastTapNy = 0
@@ -291,6 +292,7 @@ fun FullscreenPlayerScreen(
                                     downTime = System.currentTimeMillis()
                                     downX = event.x
                                     downY = event.y
+                                    longPressTriggered = false
 
                                     if (primary.isStylus) {
                                         isDragging = true
@@ -301,12 +303,12 @@ fun FullscreenPlayerScreen(
                                         if (activeUibc.isLongPressRightClickEnabled) {
                                             longPressJob = coroutineScope.launch {
                                                 kotlinx.coroutines.delay(550)
-                                                if (!isDragging) {
+                                                if (!isDragging && !longPressTriggered) {
+                                                    longPressTriggered = true
                                                     try {
                                                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                                     } catch (_: Exception) {}
                                                     mgr.sendRightClick(currentNx, currentNy, primary.pointerId)
-                                                    isDragging = true
                                                 }
                                             }
                                         }
@@ -316,7 +318,7 @@ fun FullscreenPlayerScreen(
                                 MotionEvent.ACTION_MOVE -> {
                                     if (primary.isStylus) {
                                         mgr.sendStylusEvent(primary, isDown = true, inRange = true)
-                                    } else {
+                                    } else if (!longPressTriggered) {
                                         val dist = kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
                                         if (dist > 18.0) {
                                             longPressJob?.cancel()
@@ -333,6 +335,10 @@ fun FullscreenPlayerScreen(
                                     longPressJob?.cancel()
                                     if (primary.isStylus) {
                                         mgr.sendStylusEvent(primary, isDown = false, inRange = false)
+                                        isDragging = false
+                                    } else if (longPressTriggered) {
+                                        // Right-click menu was already dispatched; do not emit a stray left-button release
+                                        longPressTriggered = false
                                         isDragging = false
                                     } else if (isDragging) {
                                         mgr.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
@@ -370,7 +376,10 @@ fun FullscreenPlayerScreen(
 
                                 MotionEvent.ACTION_CANCEL -> {
                                     longPressJob?.cancel()
-                                    if (isDragging) {
+                                    if (longPressTriggered) {
+                                        longPressTriggered = false
+                                        isDragging = false
+                                    } else if (isDragging) {
                                         mgr.sendTouchEvent(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP, pointers)
                                         isDragging = false
                                     }

@@ -783,14 +783,28 @@ class RtspServer(
                     log(">>> Received UIBC parameter in SET_PARAMETER:\n${body.trim()}")
                     val catMatch = Regex("input_category_list=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
                     if (catMatch != null) {
-                        val cats = catMatch.groupValues[1]
-                            .split(",")
-                            .map { it.trim().uppercase() }
-                            .filter { it.isNotEmpty() && it != "NONE" }
-                        if (cats.isNotEmpty()) {
-                            uibcUseHidc = "HIDC" in cats
-                            uibcUseGeneric = "GENERIC" in cats
+                        val rawCat = catMatch.groupValues[1].trim()
+                        if (rawCat.equals("none", ignoreCase = true)) {
+                            uibcUseHidc = false
+                            uibcUseGeneric = false
+                        } else {
+                            val cats = rawCat
+                                .split(",")
+                                .map { it.trim().uppercase() }
+                                .filter { it.isNotEmpty() && it != "NONE" }
+                            if (cats.isNotEmpty()) {
+                                uibcUseHidc = "HIDC" in cats
+                                uibcUseGeneric = "GENERIC" in cats
+                            }
                         }
+                    }
+                    val genericCapMatch = Regex("generic_cap_list=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
+                    if (genericCapMatch != null && genericCapMatch.groupValues[1].trim().equals("none", ignoreCase = true)) {
+                        uibcUseGeneric = false
+                    }
+                    val hidcCapMatch = Regex("hidc_cap_list=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
+                    if (hidcCapMatch != null && hidcCapMatch.groupValues[1].trim().equals("none", ignoreCase = true)) {
+                        uibcUseHidc = false
                     }
 
                     val portMatch = Regex("port=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)

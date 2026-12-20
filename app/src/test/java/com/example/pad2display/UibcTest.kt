@@ -3,6 +3,8 @@ package com.example.pad2display
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.rtsp.RtspServer
 import com.example.pad2display.uibc.GenericInputType
+import com.example.pad2display.uibc.HidType
+import com.example.pad2display.uibc.HidUsage
 import com.example.pad2display.uibc.TouchPointer
 import com.example.pad2display.uibc.UibcCoordinateTransformer
 import com.example.pad2display.uibc.UibcManager
@@ -356,8 +358,9 @@ class UibcTest {
     fun testHidcReportDescriptorPacketFraming() {
         val packet = UibcProtocol.buildHidcReportDescriptorPacket()
 
-        // Common Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Descriptor (82) + Pad (1) = 92 bytes
-        assertEquals(92, packet.size)
+        val rawSize = 4 + 5 + UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size
+        val expectedAlignedSize = if (rawSize % 2 != 0) rawSize + 1 else rawSize
+        assertEquals(expectedAlignedSize, packet.size)
 
         val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
         val octet0 = bb.get().toInt() and 0xFF
@@ -366,7 +369,7 @@ class UibcTest {
 
         assertEquals("Octet 0 must be 0x00 for Version 0, T=0, Reserved=0", 0x00, octet0)
         assertEquals("Octet 1 must be 0x01 for Input Category=HIDC", 0x01, octet1)
-        assertEquals("Total length must match packet size", 92, totalLength)
+        assertEquals("Total length must match packet size", expectedAlignedSize, totalLength)
 
         val path = bb.get().toInt() and 0xFF
         val hidType = bb.get().toInt() and 0xFF
@@ -384,6 +387,41 @@ class UibcTest {
     }
 
     @Test
+    fun testHidcAbsoluteMouseReportPacketFraming() {
+        val packet = UibcProtocol.buildHidcAbsoluteMouseReportPacket(
+            buttons = 0x01,
+            normX = 960,
+            normY = 540,
+            videoWidth = 1920,
+            videoHeight = 1080
+        )
+
+        // Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Report (5) = 14 bytes (16-bit aligned)
+        assertEquals(14, packet.size)
+
+        val bb = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+        assertEquals(0x00, bb.get().toInt() and 0xFF)
+        assertEquals(0x01, bb.get().toInt() and 0xFF) // HIDC
+        assertEquals(14, bb.short.toInt() and 0xFFFF)
+        assertEquals(1, bb.get().toInt() and 0xFF) // USB
+        assertEquals(1, bb.get().toInt() and 0xFF) // Mouse
+        assertEquals(0, bb.get().toInt() and 0xFF) // Input Report
+        assertEquals(5, bb.short.toInt() and 0xFFFF)
+
+        val buttons = bb.get().toInt() and 0xFF
+        val xLow = bb.get().toInt() and 0xFF
+        val xHigh = bb.get().toInt() and 0xFF
+        val absX = xLow or (xHigh shl 8)
+        val yLow = bb.get().toInt() and 0xFF
+        val yHigh = bb.get().toInt() and 0xFF
+        val absY = yLow or (yHigh shl 8)
+
+        assertEquals(0x01, buttons)
+        assertEquals(16383, absX)
+        assertEquals(16383, absY)
+    }
+
+    @Test
     fun testHidcTouchReportPacketFraming() {
         // Down event at center of 1920x1080 display (960, 540)
         val downPacket = UibcProtocol.buildHidcTouchReportPacket(
@@ -392,21 +430,22 @@ class UibcTest {
             normX = 960,
             normY = 540,
             videoWidth = 1920,
-            videoHeight = 1080
+            videoHeight = 1080,
+            scanTime = 0x1234
         )
 
-        // Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Report (8) = 17 bytes -> padded to 18
-        assertEquals(18, downPacket.size)
+        // Header (4) + Path (1) + Type (1) + Usage (1) + Len (2) + Report (10) = 19 bytes -> padded to 20
+        assertEquals(20, downPacket.size)
 
         val bb = ByteBuffer.wrap(downPacket).order(ByteOrder.BIG_ENDIAN)
         assertEquals(0x00, bb.get().toInt() and 0xFF) // Octet 0: Version 0, T=0, Reserved
         assertEquals(0x01, bb.get().toInt() and 0xFF) // Octet 1: HIDC
-        assertEquals(18, bb.short.toInt() and 0xFFFF) // Length
+        assertEquals(20, bb.short.toInt() and 0xFFFF) // Length
 
         assertEquals(1, bb.get().toInt() and 0xFF) // USB
         assertEquals(3, bb.get().toInt() and 0xFF) // MultiTouch
         assertEquals(0, bb.get().toInt() and 0xFF) // Input Report
-        assertEquals(8, bb.short.toInt() and 0xFFFF) // Report Size
+        assertEquals(10, bb.short.toInt() and 0xFFFF) // Report Size
 
         // Touch Report payload (Little Endian for USB HID coordinates)
         val reportId = bb.get().toInt() and 0xFF
@@ -418,6 +457,9 @@ class UibcTest {
         val yLow = bb.get().toInt() and 0xFF
         val yHigh = bb.get().toInt() and 0xFF
         val hidY = yLow or (yHigh shl 8)
+        val scanLow = bb.get().toInt() and 0xFF
+        val scanHigh = bb.get().toInt() and 0xFF
+        val scanTime = scanLow or (scanHigh shl 8)
         val count = bb.get().toInt() and 0xFF
         val padding = bb.get().toInt() and 0xFF
 
@@ -427,6 +469,7 @@ class UibcTest {
         // 960 / 1920 * 32767 = 16383 (0x3FFF)
         assertEquals("HID X coordinate must be 16383", 16383, hidX)
         assertEquals("HID Y coordinate must be 16383", 16383, hidY)
+        assertEquals("Scan Time must be 0x1234", 0x1234, scanTime)
         assertEquals("Contact count must be 1", 1, count)
         assertEquals("Padding byte must be 0", 0, padding)
 
@@ -437,16 +480,17 @@ class UibcTest {
             normX = 960,
             normY = 540,
             videoWidth = 1920,
-            videoHeight = 1080
+            videoHeight = 1080,
+            scanTime = 0x1235
         )
         val bbUp = ByteBuffer.wrap(upPacket).order(ByteOrder.BIG_ENDIAN)
         bbUp.position(10) // Skip header (4) + HIDC message header (5) + reportId (1)
         val upStatus = bbUp.get().toInt() and 0xFF
         assertEquals("Up status must be 0x00 (Tip Switch 0 + In Range 0)", 0x00, upStatus)
 
-        bbUp.position(16)
+        bbUp.position(18)
         val upCount = bbUp.get().toInt() and 0xFF
-        assertEquals("Up contact count must be 0 on lift-off (all contacts released)", 0, upCount)
+        assertEquals("Up contact count must remain 1 so Windows parses Tip Switch 0 release", 1, upCount)
     }
 
     @Test
@@ -652,7 +696,7 @@ class UibcTest {
                 val out = sock.getOutputStream()
                 val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
 
-                // 1. M3 capabilities advertises SingleTouch/USB for pen descriptor parity
+                // 1. M3 capabilities advertises GENERIC and HIDC SingleTouch/USB + MultiTouch/USB
                 val m3Body = "wfd_uibc_capability\r\n"
                 out.write(("GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${m3Body.length}\r\n\r\n$m3Body").toByteArray(StandardCharsets.UTF_8))
                 out.flush()
@@ -663,7 +707,7 @@ class UibcTest {
                         if (line.contains("wfd_uibc_capability")) break
                     }
                 }
-                assertTrue("M3 hidc_cap_list must advertise SingleTouch/USB", m3Reply.contains("SingleTouch/USB"))
+                assertTrue("M3 must advertise SingleTouch/USB and MultiTouch/USB", m3Reply.contains("SingleTouch/USB") && m3Reply.contains("MultiTouch/USB"))
                 // Drain remaining M3 headers/body lines until empty or next line
                 while (reader.ready()) reader.readLine()
 
@@ -673,7 +717,10 @@ class UibcTest {
                 out.flush()
                 val r2 = reader.readLine()
                 assertTrue(r2?.contains("200 OK") == true)
-                while (reader.ready()) reader.readLine()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
                 assertTrue("UIBC must not trigger without port", negotiated.isEmpty())
 
                 // 3. Subsequent SET_PARAMETER carrying port & GENERIC category triggers negotiation immediately
@@ -682,13 +729,106 @@ class UibcTest {
                 out.flush()
                 val r3 = reader.readLine()
                 assertTrue(r3?.contains("200 OK") == true)
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
 
                 assertEquals(listOf("127.0.0.1" to 44556), negotiated)
                 assertFalse(lastUseHidc ?: true)
                 assertTrue(lastUseGeneric ?: false)
+
+                // 4. Subsequent SET_PARAMETER clearing categories with =none disables both flags cleanly
+                val clearBody = "wfd_uibc_capability: input_category_list=none;generic_cap_list=none;hidc_cap_list=none;port=44556\r\n"
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 4\r\nContent-Length: ${clearBody.length}\r\n\r\n$clearBody").toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val r4 = reader.readLine()
+                assertTrue(r4?.contains("200 OK") == true)
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                assertFalse(lastUseHidc ?: true)
+                assertFalse(lastUseGeneric ?: true)
             }
         } finally {
             server.release()
+        }
+    }
+
+    @Test
+    fun testUibcManagerHidcAbsoluteMouseFlowDispatchesDescriptorsAndReports() {
+        val server = ServerSocket(0)
+        val stream = java.io.ByteArrayOutputStream()
+        val doneLatch = CountDownLatch(1)
+
+        val acceptThread = Thread {
+            try {
+                server.accept().use { client ->
+                    client.soTimeout = 3000
+                    val inp = client.getInputStream()
+                    val buf = ByteArray(1024)
+                    val expectedMinBytes =
+                        (9 + UibcProtocol.WINDOWS_MOUSE_REPORT_DESCRIPTOR.size).let { it + (it % 2) } +
+                        (9 + UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) } +
+                        (9 + UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) } +
+                        14 * 3 // DOWN + MOVE + UP Absolute Mouse reports
+                    while (stream.size() < expectedMinBytes) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        stream.write(buf, 0, n)
+                    }
+                    if (stream.size() >= expectedMinBytes) {
+                        doneLatch.countDown()
+                    }
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val mgr = UibcManager()
+        try {
+            mgr.setVideoDimensions(1920, 1080)
+            mgr.setInputCategories(useHidc = true, useGeneric = true)
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+
+            val deadline = System.currentTimeMillis() + 3000
+            while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue(mgr.isUibcConnected.value)
+
+            mgr.sendTouchEvent(
+                GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN,
+                listOf(TouchPointer(pointerId = 0, x = 960, y = 540))
+            )
+            mgr.sendTouchEvent(
+                GenericInputType.MOUSE_MOVE_TOUCH_MOVE,
+                listOf(TouchPointer(pointerId = 0, x = 1000, y = 560))
+            )
+            mgr.sendTouchEvent(
+                GenericInputType.LEFT_MOUSE_UP_TOUCH_UP,
+                listOf(TouchPointer(pointerId = 0, x = 1000, y = 560))
+            )
+
+            assertTrue("Descriptors and 3 absolute mouse reports must arrive", doneLatch.await(3, TimeUnit.SECONDS))
+            val bytes = stream.toByteArray()
+
+            val d1Size = (9 + UibcProtocol.WINDOWS_MOUSE_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+            val d2Size = (9 + UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+            val d3Size = (9 + UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+            val reportsOffset = d1Size + d2Size + d3Size
+
+            // First descriptor must be Mouse Report Descriptor
+            assertEquals(HidType.MOUSE.value, bytes[5].toInt() and 0xFF)
+            assertEquals(HidUsage.REPORT_DESCRIPTOR.value, bytes[6].toInt() and 0xFF)
+
+            // Verify 3 Absolute Mouse Input Reports: DOWN (buttons=1), MOVE (buttons=1), UP (buttons=0)
+            assertEquals(HidType.MOUSE.value, bytes[reportsOffset + 5].toInt() and 0xFF)
+            assertEquals(0x01, bytes[reportsOffset + 9].toInt() and 0xFF)
+            assertEquals(0x01, bytes[reportsOffset + 14 + 9].toInt() and 0xFF)
+            assertEquals(0x00, bytes[reportsOffset + 28 + 9].toInt() and 0xFF)
+        } finally {
+            mgr.release()
+            try { server.close() } catch (_: Exception) {}
+            acceptThread.join(500)
         }
     }
 }
