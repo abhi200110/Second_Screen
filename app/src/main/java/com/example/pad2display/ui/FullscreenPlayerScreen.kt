@@ -450,7 +450,12 @@ fun FullscreenPlayerScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     val resText = videoFormat?.let { "${it.width}×${it.height}" } ?: selectedResolution.title
-                    val tapModeLabel = if (uibcState.isSmartDoubleClickEnabled) "⚡ Open Apps" else "🖱️ 1x Click"
+                    val tapModeLabel = when {
+                        !isTouchEnabled -> "Touch Off"
+                        uibcState.isConnected -> if (uibcState.isSmartDoubleClickEnabled) "⚡ Open Apps" else "🖱️ 1x Click"
+                        uibcState.isNegotiated -> "Connecting…"
+                        else -> "No Link"
+                    }
                     Text(
                         text = "Connected • $resText • $streamFps FPS • ${latencyProfile.shortLabel} • UIBC: $tapModeLabel",
                         color = Color.White.copy(alpha = 0.9f),
@@ -568,12 +573,18 @@ fun FullscreenPlayerScreen(
                     }
 
                     // UIBC Touch Toggle Button
+                    val touchActive = isTouchEnabled && uibcState.isConnected
+                    val touchButtonText = when {
+                        !isTouchEnabled -> "Touch Off"
+                        !uibcState.isConnected -> "Touch: No Link"
+                        else -> "Touch On"
+                    }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isTouchEnabled) VisilySuccess.copy(alpha = 0.2f) else VisilyCardBg,
+                        color = if (touchActive) VisilySuccess.copy(alpha = 0.2f) else VisilyCardBg,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (isTouchEnabled) VisilySuccess.copy(alpha = 0.5f) else VisilyCardBorder
+                            if (touchActive) VisilySuccess.copy(alpha = 0.5f) else VisilyCardBorder
                         ),
                         modifier = Modifier.clickable { onToggleTouch() }
                     ) {
@@ -584,13 +595,13 @@ fun FullscreenPlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.TouchApp,
                                 contentDescription = null,
-                                tint = if (isTouchEnabled) VisilySuccess else VisilyTextMuted,
+                                tint = if (touchActive) VisilySuccess else VisilyTextMuted,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (isTouchEnabled) "Touch On" else "Touch Off",
-                                color = if (isTouchEnabled) Color.White else VisilyTextSecondary,
+                                text = touchButtonText,
+                                color = if (touchActive) Color.White else VisilyTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

@@ -59,7 +59,6 @@ fun MainAppScaffold(
     var scaleMode by rememberSaveable { mutableStateOf(DisplayScaleMode.FIT) }
     var rotationLock by rememberSaveable { mutableStateOf(DisplayRotationLock.AUTO) }
     var playerBrightness by rememberSaveable { mutableStateOf<Float?>(null) }
-    var isTouchEnabled by rememberSaveable { mutableStateOf(true) }
     var keepScreenAwake by rememberSaveable { mutableStateOf(true) }
     var isDeveloperModeEnabled by rememberSaveable { mutableStateOf(BuildConfig.DEBUG) }
 
@@ -76,6 +75,7 @@ fun MainAppScaffold(
     val miceServerState = service?.miceServerState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceServerState()
     val eventLogs = service?.eventLogs?.collectAsState()?.value ?: emptyList()
     val uibcState = service?.uibcManager?.state?.collectAsState()?.value ?: com.example.pad2display.uibc.UibcState()
+    val isTouchEnabled = uibcState.isTouchEnabled
     val streamFps = service?.renderFps?.collectAsState()?.value ?: 60
     val isAudioMuted = service?.isAudioMuted?.collectAsState()?.value ?: false
     val audioVolume = service?.audioVolume?.collectAsState()?.value ?: 1.0f
@@ -184,7 +184,7 @@ fun MainAppScaffold(
             onSelectLatencyProfile = { profile -> service?.setLatencyProfile(profile) },
             onSelectRotationLock = { lock -> rotationLock = lock },
             onBrightnessChanged = { value -> playerBrightness = value },
-            onToggleTouch = { isTouchEnabled = !isTouchEnabled },
+            onToggleTouch = { service?.setTouchEnabled(!isTouchEnabled) },
             onAttachSurface = { surface -> service?.attachSurface(surface) },
             onDetachSurface = { service?.detachSurface() },
             onResolutionChanged = { res -> service?.setResolutionPreference(res) },
@@ -304,7 +304,7 @@ fun MainAppScaffold(
                             keepScreenAwake = keepScreenAwake,
                             onToggleKeepScreenAwake = { keepScreenAwake = it },
                             onSelectScaleMode = { scaleMode = it },
-                            onToggleTouch = { isTouchEnabled = !isTouchEnabled },
+                            onToggleTouch = { service?.setTouchEnabled(!isTouchEnabled) },
                             onOpenFullscreen = { isFullscreenPlayerOpen = true },
                             onDisconnect = { service?.disconnectSession() },
                             onNavigateTab = { currentTab = it }

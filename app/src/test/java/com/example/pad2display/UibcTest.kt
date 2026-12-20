@@ -1,16 +1,25 @@
 package com.example.pad2display
 
 import com.example.pad2display.media.DisplayScaleMode
+import com.example.pad2display.rtsp.RtspServer
 import com.example.pad2display.uibc.GenericInputType
 import com.example.pad2display.uibc.TouchPointer
 import com.example.pad2display.uibc.UibcCoordinateTransformer
+import com.example.pad2display.uibc.UibcManager
 import com.example.pad2display.uibc.UibcProtocol
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Unit Tests for Milestone 10: User Input Back Channel (UIBC) - Touch & Stylus.
@@ -518,5 +527,168 @@ class UibcTest {
         )
         assertEquals(960, centerX)
         assertEquals(540, centerY)
+    }
+
+    @Test
+    fun testUibcManagerIdempotentConnectAvoidsDoubleSocketChurn() {
+        val server = ServerSocket(0)
+        val acceptCount = AtomicInteger(0)
+        val firstHeaderReady = CountDownLatch(1)
+        val bytesReceived = ByteArray(256)
+        var totalRead = 0
+
+        val acceptThread = Thread {
+            try {
+                while (!server.isClosed) {
+                    val client = server.accept()
+                    acceptCount.incrementAndGet()
+                    client.soTimeout = 2000
+                    val inp = client.getInputStream()
+                    while (totalRead < 160) {
+                        val n = try {
+                            inp.read(bytesReceived, totalRead, bytesReceived.size - totalRead)
+                        } catch (_: Exception) {
+                            -1
+                        }
+                        if (n <= 0) break
+                        totalRead += n
+                        if (totalRead >= 160) {
+                            firstHeaderReady.countDown()
+                        }
+                    }
+                    client.close()
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val mgr = UibcManager()
+        try {
+            // Simulate M4 followed immediately by M7 post-PLAY trigger for same endpoint
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+
+            assertTrue("HIDC descriptors must arrive intact", firstHeaderReady.await(3, TimeUnit.SECONDS))
+            Thread.sleep(150)
+            assertEquals("Duplicate M4/PLAY triggers must reuse single UIBC TCP socket", 1, acceptCount.get())
+            // First packet is HIDC (Octet 1 low nibble == 0x01)
+            assertEquals(0x01, bytesReceived[1].toInt() and 0x0F)
+        } finally {
+            mgr.release()
+            try { server.close() } catch (_: Exception) {}
+            acceptThread.join(500)
+        }
+    }
+
+    @Test
+    fun testUibcManagerGenericOnlyCategorySendsGenericTouchWithoutHidcDescriptors() {
+        val server = ServerSocket(0)
+        val packetLatch = CountDownLatch(1)
+        val received = ByteArray(64)
+        var receivedLen = 0
+
+        val acceptThread = Thread {
+            try {
+                server.accept().use { client ->
+                    client.soTimeout = 3000
+                    val inp = client.getInputStream()
+                    val n = inp.read(received)
+                    if (n > 0) {
+                        receivedLen = n
+                        packetLatch.countDown()
+                    }
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val mgr = UibcManager()
+        try {
+            mgr.setInputCategories(useHidc = false, useGeneric = true)
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+
+            val deadline = System.currentTimeMillis() + 3000
+            while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue(mgr.isUibcConnected.value)
+
+            // Wait briefly to confirm NO HIDC descriptor bytes were sent ahead of touch
+            Thread.sleep(100)
+            assertEquals(0, receivedLen)
+
+            mgr.sendTouchEvent(
+                GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN,
+                listOf(TouchPointer(pointerId = 0, x = 500, y = 400))
+            )
+            assertTrue("Generic touch packet must be delivered", packetLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(14, receivedLen)
+            assertEquals("Octet 0 category must be Generic (0)", 0x00, received[0].toInt() and 0x0F)
+        } finally {
+            mgr.release()
+            try { server.close() } catch (_: Exception) {}
+            acceptThread.join(500)
+        }
+    }
+
+    @Test
+    fun testRtspSplitEnableAndPortNegotiationWithCategoryParsing() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        val negotiated = java.util.Collections.synchronizedList(mutableListOf<Pair<String, Int>>())
+        var lastUseHidc: Boolean? = null
+        var lastUseGeneric: Boolean? = null
+        server.onUibcCategoriesSelected = { hidc, gen ->
+            lastUseHidc = hidc
+            lastUseGeneric = gen
+        }
+        server.onUibcNegotiated = { ip, uibcPort ->
+            negotiated.add(ip to uibcPort)
+        }
+
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3000
+                val out = sock.getOutputStream()
+                val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+
+                // 1. M3 capabilities advertises SingleTouch/USB for pen descriptor parity
+                val m3Body = "wfd_uibc_capability\r\n"
+                out.write(("GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${m3Body.length}\r\n\r\n$m3Body").toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val m3Reply = buildString {
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        appendLine(line)
+                        if (line.contains("wfd_uibc_capability")) break
+                    }
+                }
+                assertTrue("M3 hidc_cap_list must advertise SingleTouch/USB", m3Reply.contains("SingleTouch/USB"))
+                // Drain remaining M3 headers/body lines until empty or next line
+                while (reader.ready()) reader.readLine()
+
+                // 2. SET_PARAMETER with enable BEFORE port= must retain enabled state without firing prematurely
+                val enableBody = "wfd_uibc_setting: enable\r\n"
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 2\r\nContent-Length: ${enableBody.length}\r\n\r\n$enableBody").toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val r2 = reader.readLine()
+                assertTrue(r2?.contains("200 OK") == true)
+                while (reader.ready()) reader.readLine()
+                assertTrue("UIBC must not trigger without port", negotiated.isEmpty())
+
+                // 3. Subsequent SET_PARAMETER carrying port & GENERIC category triggers negotiation immediately
+                val capBody = "wfd_uibc_capability: input_category_list=GENERIC;generic_cap_list=MultiTouch;hidc_cap_list=none;port=44556\r\n"
+                out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 3\r\nContent-Length: ${capBody.length}\r\n\r\n$capBody").toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                val r3 = reader.readLine()
+                assertTrue(r3?.contains("200 OK") == true)
+
+                assertEquals(listOf("127.0.0.1" to 44556), negotiated)
+                assertFalse(lastUseHidc ?: true)
+                assertTrue(lastUseGeneric ?: false)
+            }
+        } finally {
+            server.release()
+        }
     }
 }

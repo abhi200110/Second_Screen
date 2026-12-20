@@ -1,5 +1,6 @@
 package com.example.pad2display.uibc
 
+import android.content.Context
 import android.util.Log
 import com.example.pad2display.BuildConfig
 import com.example.pad2display.service.NetworkMonitor
@@ -20,6 +21,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.coroutineContext
 
 private const val TAG = "UibcManager"
 
@@ -50,12 +52,20 @@ data class UibcState(
  * 3. Thread-safe event ingestion from the Android UI thread without blocking rendering.
  */
 class UibcManager(
+    private val context: Context? = null,
     private val onLog: (String) -> Unit = {}
 ) {
     private val managerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val connectLock = Any()
     private var connectionJob: Job? = null
     @Volatile
+    private var activeTargetEndpoint: String? = null
+    @Volatile
     private var activeSocket: Socket? = null
+    @Volatile
+    private var useHidcInput: Boolean = true
+    @Volatile
+    private var useGenericInput: Boolean = false
 
     // Event queue for outgoing binary UIBC frames
     private val eventChannel = Channel<ByteArray>(
@@ -142,6 +152,15 @@ class UibcManager(
     }
 
     /**
+     * Configures active UIBC input categories selected by the Source in M4/M14 SET_PARAMETER.
+     */
+    fun setInputCategories(useHidc: Boolean, useGeneric: Boolean) {
+        useHidcInput = useHidc
+        useGenericInput = useGeneric
+        log("UIBC input categories configured: HIDC=$useHidc, GENERIC=$useGeneric")
+    }
+
+    /**
      * Called when WFD Source negotiates UIBC in M4 / M14 SET_PARAMETER.
      */
     fun onNegotiated(remoteIp: String, port: Int) {
@@ -163,120 +182,165 @@ class UibcManager(
 
     /**
      * Connects to the Source's UIBC TCP port with automatic retry.
+     * Idempotent when a connection or connect worker is already active for [remoteIp]:[port].
      */
     fun connect(remoteIp: String, port: Int) {
-        if (_isUibcConnected.value && activeSocket?.isConnected == true && activeSocket?.isClosed == false) {
-            log("UIBC already connected to $remoteIp:$port")
-            return
-        }
+        val endpointKey = "$remoteIp:$port"
+        synchronized(connectLock) {
+            val alreadyConnected = activeTargetEndpoint == endpointKey &&
+                _isUibcConnected.value &&
+                activeSocket?.isConnected == true &&
+                activeSocket?.isClosed == false
+            val connectInProgress = activeTargetEndpoint == endpointKey &&
+                connectionJob?.isActive == true
+            if (alreadyConnected || connectInProgress) {
+                log("UIBC already active/in-progress for $endpointKey")
+                return
+            }
 
-        disconnect()
+            disconnectLocked()
+            activeTargetEndpoint = endpointKey
+            connectionJob = managerScope.launch {
+                log("Starting UIBC connection worker for $remoteIp:$port...")
+                var connectedSocket: Socket? = null
+                var outStream: OutputStream? = null
 
-        connectionJob = managerScope.launch {
-            log("Starting UIBC connection worker for $remoteIp:$port...")
-            var connectedSocket: Socket? = null
-            var outStream: OutputStream? = null
+                // Windows UIBC TCP listener may take 1-3 seconds to become active after M4/M7 negotiation.
+                // Retry for up to 30 attempts (30 seconds) to ensure reliable handshake.
+                for (attempt in 1..30) {
+                    if (!isActive) break
+                    val s = Socket()
+                    try {
+                        s.tcpNoDelay = true
+                        s.reuseAddress = true
+                        s.soTimeout = 15000
 
-            // Windows UIBC TCP listener may take 1-3 seconds to become active after M4/M7 negotiation.
-            // Retry for up to 30 attempts (30 seconds) to ensure reliable handshake.
-            for (attempt in 1..30) {
-                if (!isActive) break
-                val s = Socket()
-                try {
-                    s.tcpNoDelay = true
-                    s.reuseAddress = true
-                    s.soTimeout = 15000
+                        NetworkMonitor.bindSocketToDestinationNetwork(context, s, remoteIp) { msg ->
+                            log(msg)
+                        }
 
-                    val localAddr = NetworkMonitor.findLocalAddressForDestination(remoteIp)
-                    if (localAddr != null) {
+                        s.connect(InetSocketAddress(remoteIp, port), 2000)
+                        synchronized(connectLock) {
+                            if (!isActive || activeTargetEndpoint != endpointKey) {
+                                try { s.close() } catch (_: Exception) {}
+                                return@launch
+                            }
+                            activeSocket = s
+                        }
+                        val stream = s.getOutputStream()
+
+                        // Immediately transmit Windows Touchscreen and Pen Digitizer HID Report Descriptors over HIDC (Usage = 0x01)
+                        // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
+                        if (useHidcInput) {
+                            val touchDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                                inputPath = HidInputPath.USB.value,
+                                hidType = HidType.MULTI_TOUCH.value,
+                                descriptor = UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR
+                            )
+                            stream.write(touchDescPacket)
+                            val penDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
+                                inputPath = HidInputPath.USB.value,
+                                hidType = HidType.SINGLE_TOUCH.value,
+                                descriptor = UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR
+                            )
+                            stream.write(penDescPacket)
+                            stream.flush()
+                            log(">>> Dispatched HIDC Touchscreen & Pen Report Descriptors to Windows VHF!")
+                        } else {
+                            log(">>> UIBC operating in GENERIC input mode (skipping HIDC descriptors)")
+                        }
+
+                        synchronized(connectLock) {
+                            if (!isActive || activeTargetEndpoint != endpointKey) {
+                                try { s.close() } catch (_: Exception) {}
+                                return@launch
+                            }
+                            connectedSocket = s
+                            outStream = stream
+                            _isUibcConnected.value = true
+                            updateState()
+                        }
+                        log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
+                        break
+                    } catch (e: CancellationException) {
+                        synchronized(connectLock) {
+                            if (activeSocket === s) activeSocket = null
+                        }
+                        try { s.close() } catch (_: Exception) {}
+                        throw e
+                    } catch (e: Exception) {
+                        synchronized(connectLock) {
+                            if (activeSocket === s) activeSocket = null
+                        }
                         try {
-                            s.bind(InetSocketAddress(localAddr, 0))
-                            log("UIBC socket bound to local IP ${localAddr.hostAddress} for destination $remoteIp")
-                        } catch (e: Exception) {
-                            log("Notice: UIBC socket local bind: ${e.message}")
+                            s.close()
+                        } catch (_: Exception) {}
+                        if (attempt == 1 || attempt % 5 == 0) {
+                            log("UIBC connect attempt $attempt/30 to $remoteIp:$port: ${e.message}")
+                        }
+                        if (!isActive || activeTargetEndpoint != endpointKey) {
+                            break
+                        }
+                        if (attempt < 30) {
+                            delay(1000)
                         }
                     }
+                }
 
-                    s.connect(InetSocketAddress(remoteIp, port), 2000)
-                    connectedSocket = s
-                    activeSocket = s
-                    outStream = s.getOutputStream()
-                    _isUibcConnected.value = true
-                    updateState()
-                    log(">>> UIBC TCP channel successfully CONNECTED to $remoteIp:$port on attempt $attempt! (TCP_NODELAY=true)")
-
-                    // Immediately transmit Windows Touchscreen and Pen Digitizer HID Report Descriptors over HIDC (Usage = 0x01)
-                    // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
-                    try {
-                        val touchDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
-                            inputPath = HidInputPath.USB.value,
-                            hidType = HidType.MULTI_TOUCH.value,
-                            descriptor = UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR
-                        )
-                        outStream.write(touchDescPacket)
-                        val penDescPacket = UibcProtocol.buildHidcReportDescriptorPacket(
-                            inputPath = HidInputPath.USB.value,
-                            hidType = HidType.SINGLE_TOUCH.value,
-                            descriptor = UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR
-                        )
-                        outStream.write(penDescPacket)
-                        outStream.flush()
-                        log(">>> Dispatched HIDC Touchscreen & Pen Report Descriptors to Windows VHF!")
-                    } catch (e: Exception) {
-                        log("Notice: Error sending HID descriptor: ${e.message}")
+                if (connectedSocket == null || outStream == null || !isActive) {
+                    log("UIBC failed to connect to $remoteIp:$port after 30 attempts")
+                    val currentJob = coroutineContext[Job]
+                    synchronized(connectLock) {
+                        if (connectionJob === currentJob) {
+                            connectionJob = null
+                            if (activeTargetEndpoint == endpointKey) {
+                                activeTargetEndpoint = null
+                            }
+                            _isUibcConnected.value = false
+                            updateState()
+                        }
                     }
-                    break
+                    return@launch
+                }
+
+                try {
+                    while (isActive && connectedSocket!!.isConnected && !connectedSocket!!.isClosed) {
+                        val packet = eventChannel.receive()
+                        try {
+                            outStream!!.write(packet)
+                            outStream!!.flush()
+                            val count = packetCounter.incrementAndGet()
+                            _packetsSent.value = count
+                            updateState()
+                        } catch (e: Exception) {
+                            log("Error transmitting UIBC packet: ${e.message}")
+                            break
+                        }
+                    }
                 } catch (e: CancellationException) {
-                    try { s.close() } catch (_: Exception) {}
                     throw e
                 } catch (e: Exception) {
+                    log("UIBC channel error: ${e.message}")
+                } finally {
                     try {
-                        s.close()
+                        connectedSocket?.close()
                     } catch (_: Exception) {}
-                    if (attempt == 1 || attempt % 5 == 0) {
-                        log("UIBC connect attempt $attempt/30 to $remoteIp:$port: ${e.message}")
+                    val currentJob = coroutineContext[Job]
+                    synchronized(connectLock) {
+                        if (activeSocket === connectedSocket) {
+                            activeSocket = null
+                            _isUibcConnected.value = false
+                            updateState()
+                        }
+                        if (connectionJob === currentJob) {
+                            connectionJob = null
+                            if (activeTargetEndpoint == endpointKey) {
+                                activeTargetEndpoint = null
+                            }
+                        }
                     }
-                    if (attempt < 30) {
-                        delay(1000)
-                    }
+                    log("UIBC TCP channel closed")
                 }
-            }
-
-            if (connectedSocket == null || outStream == null || !isActive) {
-                log("UIBC failed to connect to $remoteIp:$port after 30 attempts")
-                _isUibcConnected.value = false
-                updateState()
-                return@launch
-            }
-
-            try {
-                while (isActive && connectedSocket.isConnected && !connectedSocket.isClosed) {
-                    val packet = eventChannel.receive()
-                    try {
-                        outStream.write(packet)
-                        outStream.flush()
-                        val count = packetCounter.incrementAndGet()
-                        _packetsSent.value = count
-                        updateState()
-                    } catch (e: Exception) {
-                        log("Error transmitting UIBC packet: ${e.message}")
-                        break
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log("UIBC channel error: ${e.message}")
-            } finally {
-                try {
-                    connectedSocket.close()
-                } catch (_: Exception) {}
-                if (activeSocket === connectedSocket) {
-                    activeSocket = null
-                    _isUibcConnected.value = false
-                    updateState()
-                }
-                log("UIBC TCP channel closed")
             }
         }
     }
@@ -348,22 +412,30 @@ class UibcManager(
             val primary = pointers.firstOrNull() ?: return
             val isDown = (type == GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN || type == GenericInputType.MOUSE_MOVE_TOUCH_MOVE)
 
-            // Route active stylus directly to Windows Pen digitizer
-            if (primary.isStylus) {
+            // Route active stylus directly to Windows Pen digitizer when HIDC is active
+            if (primary.isStylus && useHidcInput) {
                 sendStylusEvent(primary, isDown = isDown, inRange = primary.inRange)
                 return
             }
 
-            // Dispatch HIDC Touch Report directly to Windows Virtual HID Framework (VHF) Touchscreen
-            val hidcTouchPacket = UibcProtocol.buildHidcTouchReportPacket(
-                isDown = isDown,
-                contactId = primary.pointerId,
-                normX = primary.x,
-                normY = primary.y,
-                videoWidth = videoWidth,
-                videoHeight = videoHeight
-            )
-            val success = eventChannel.trySend(hidcTouchPacket).isSuccess
+            val packet = if (useHidcInput) {
+                // Dispatch HIDC Touch Report directly to Windows Virtual HID Framework (VHF) Touchscreen
+                UibcProtocol.buildHidcTouchReportPacket(
+                    isDown = isDown,
+                    contactId = primary.pointerId,
+                    normX = primary.x,
+                    normY = primary.y,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight
+                )
+            } else if (useGenericInput) {
+                // Fallback to WFD Generic Touch Input when Source negotiates GENERIC without HIDC
+                UibcProtocol.buildGenericTouchEvent(type = type, pointers = pointers)
+            } else {
+                return
+            }
+
+            val success = eventChannel.trySend(packet).isSuccess
             if (success) {
                 val toolType = if (primary.isStylus) "Stylus" else "Touch"
                 val state = if (isDown) "DOWN" else "UP"
@@ -473,12 +545,20 @@ class UibcManager(
      * Disconnects the UIBC TCP session.
      */
     fun disconnect() {
+        synchronized(connectLock) {
+            disconnectLocked()
+        }
+    }
+
+    private fun disconnectLocked() {
         connectionJob?.cancel()
         connectionJob = null
+        activeTargetEndpoint = null
         try {
             activeSocket?.close()
         } catch (_: Exception) {}
         activeSocket = null
+        while (eventChannel.tryReceive().isSuccess) {}
         _isUibcConnected.value = false
         updateState()
     }

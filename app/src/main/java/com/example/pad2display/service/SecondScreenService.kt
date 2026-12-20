@@ -358,7 +358,7 @@ class SecondScreenService : Service() {
         networkMonitor.startMonitoring()
 
         // User Input Back Channel (UIBC) Manager
-        uibcManager = UibcManager { logMsg ->
+        uibcManager = UibcManager(context = this) { logMsg ->
             addLog(logMsg)
         }
 
@@ -473,6 +473,9 @@ class SecondScreenService : Service() {
         ).apply {
             resolutionPreference = _resolutionPreference.value
             latencyProfile = _latencyProfile.value
+            onUibcCategoriesSelected = { useHidc, useGeneric ->
+                uibcManager.setInputCategories(useHidc, useGeneric)
+            }
             onUibcNegotiated = { remoteIp, port ->
                 uibcManager.onNegotiated(remoteIp, port)
             }

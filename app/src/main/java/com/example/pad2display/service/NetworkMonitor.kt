@@ -201,8 +201,12 @@ class NetworkMonitor(
          * sockets never get pinned to `p2p0` or `wlan0`.
          */
         fun findLocalAddressForDestination(destIp: String): InetAddress? {
+            return resolveLocalEndpointForDestination(destIp)?.first
+        }
+
+        private fun resolveLocalEndpointForDestination(destIp: String): Pair<InetAddress, String>? {
             try {
-                if (destIp == "127.0.0.1" || destIp == "::1" || destIp.equals("localhost", ignoreCase = true)) {
+                if (isLoopbackTarget(destIp)) {
                     return null
                 }
                 val destAddr = try {
@@ -223,7 +227,7 @@ class NetworkMonitor(
                             val addr = ifAddr.address
                             if (addr is Inet4Address && !addr.isLoopbackAddress) {
                                 if (isInSameIpv4Subnet(destAddr, addr, ifAddr.networkPrefixLength)) {
-                                    return addr
+                                    return addr to iface.name
                                 }
                             }
                         }
@@ -235,13 +239,85 @@ class NetworkMonitor(
                     if (iface.name.contains("p2p", ignoreCase = true)) {
                         for (addr in iface.inetAddresses) {
                             if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                                return addr
+                                return addr to iface.name
                             }
                         }
                     }
                 }
             } catch (_: Exception) {}
             return null
+        }
+
+        private fun isLoopbackTarget(host: String): Boolean {
+            val normalized = host.substringBefore("%").trim().lowercase()
+            return normalized == "127.0.0.1" || normalized == "::1" || normalized == "localhost"
+        }
+
+        /**
+         * Binds [socket] to the local IPv4 interface matching [destIp] and, when [context] is provided,
+         * binds its file descriptor to the corresponding Android [Network] (matching CIDR subnet or `p2p`
+         * interface) so multi-homed P2P connections are not misrouted over `wlan0`.
+         */
+        fun bindSocketToDestinationNetwork(
+            context: Context?,
+            socket: java.net.Socket,
+            destIp: String,
+            onLog: (String) -> Unit = {}
+        ) {
+            if (isLoopbackTarget(destIp)) return
+            val destAddr = try {
+                InetAddress.getByName(destIp)
+            } catch (_: Exception) {
+                null
+            }
+            if (destAddr?.isLoopbackAddress == true) return
+
+            val matchedLocal = resolveLocalEndpointForDestination(destIp)
+            if (matchedLocal != null) {
+                try {
+                    socket.bind(java.net.InetSocketAddress(matchedLocal.first, 0))
+                    onLog("Bound socket to local address ${matchedLocal.first.hostAddress} (${matchedLocal.second}) for $destIp")
+                } catch (e: Exception) {
+                    onLog("Notice: Local interface bind (${matchedLocal.second}): ${e.message}")
+                }
+            }
+
+            if (context == null) return
+            val isLocalP2p = matchedLocal?.second?.contains("p2p", ignoreCase = true) == true || matchedLocal == null
+            try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+                @Suppress("DEPRECATION")
+                val networks = cm.allNetworks
+
+                // Prefer a Network whose LinkProperties subnet explicitly matches destIp
+                if (destAddr is Inet4Address) {
+                    for (net in networks) {
+                        val lp = cm.getLinkProperties(net) ?: continue
+                        val matchesSubnet = lp.linkAddresses.any { linkAddr ->
+                            val addr = linkAddr.address
+                            addr is Inet4Address && !addr.isLoopbackAddress &&
+                                isInSameIpv4Subnet(destAddr, addr, linkAddr.prefixLength.toShort())
+                        }
+                        if (matchesSubnet) {
+                            net.bindSocket(socket)
+                            onLog("Bound socket to matching Android network (${lp.interfaceName ?: "net"}) for $destIp")
+                            return
+                        }
+                    }
+                }
+
+                // Fallback for P2P when LinkProperties subnet metadata is absent or interface is p2p*
+                if (isLocalP2p) {
+                    for (net in networks) {
+                        val lp = cm.getLinkProperties(net) ?: continue
+                        if (lp.interfaceName?.contains("p2p", ignoreCase = true) == true) {
+                            net.bindSocket(socket)
+                            onLog("Bound socket to P2P network (${lp.interfaceName})")
+                            return
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 
