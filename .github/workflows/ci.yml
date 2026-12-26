@@ -59,3 +59,12 @@ jobs:
             app/build/reports/lint-results-*.html
             app/build/reports/lint-results-*.xml
           retention-days: 7
+
+  osv-scan:
+    name: OSV Vulnerability Scan
+    permissions:
+      contents: read
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.1
+    with:
+      scan-args: --recursive ./
+      upload-sarif: false
