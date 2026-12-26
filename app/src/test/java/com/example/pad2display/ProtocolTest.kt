@@ -1291,6 +1291,39 @@ class ProtocolTest {
     }
 
     @Test
+    fun testTsDemuxerMarkerAlignmentProbe() {
+        val demuxer = TsDemuxer(onVideoAccessUnit = { _, _, _ -> })
+        var result: List<Int>? = null
+        demuxer.onMarkerProbeResult = { aligned, misaligned, markers, total ->
+            result = listOf(aligned, misaligned, markers, total)
+        }
+
+        fun buildVideoTsPacket(pusi: Boolean, cc: Int): ByteArray {
+            val pkt = ByteArray(188) { 0xFF.toByte() }
+            pkt[0] = 0x47
+            pkt[1] = (((if (pusi) 1 else 0) shl 6) or 0x10).toByte()
+            pkt[2] = 0x11
+            pkt[3] = (0x10 or (cc and 0x0F)).toByte()
+            if (pusi) {
+                val pes = byteArrayOf(0x00, 0x00, 0x01, 0xE0.toByte(), 0x00, 0x00, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x41)
+                System.arraycopy(pes, 0, pkt, 4, pes.size)
+            }
+            return pkt
+        }
+
+        // Feed 201 PUSI video RTP packets all marked M=1 (simulating aligned end-of-frame marker)
+        for (i in 0..200) {
+            val ts = buildVideoTsPacket(pusi = true, cc = i and 0x0F)
+            demuxer.processRtpPayload(ts, 0, ts.size, markerBit = true)
+        }
+        assertNotNull("Probe must fire once after 200 post-marker samples", result)
+        assertEquals(200, result!![0]) // aligned
+        assertEquals(0, result!![1])   // misaligned
+        assertEquals(200, result!![2]) // markersSeen before firing
+        assertEquals(201, result!![3]) // totalVideoRtpPackets
+    }
+
+    @Test
     fun testVideoDecoderOverflowPreservesQueuedIdr() {
         val decoder = VideoDecoder()
         var keyframeRequests = 0

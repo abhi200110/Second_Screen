@@ -36,6 +36,16 @@ class TsDemuxer(
      */
     @Volatile
     var flushOnMarker: Boolean = false
+    var onMarkerProbeResult: ((aligned: Int, misaligned: Int, markersSeen: Int, totalVideoRtpPackets: Int) -> Unit)? = null
+
+    private var markerProbeDone = false
+    private var prevVideoRtpHadMarker = false
+    private var markerProbeAligned = 0
+    private var markerProbeMisaligned = 0
+    private var markerProbeMarkersSeen = 0
+    private var markerProbeTotalVideoPackets = 0
+    private var firstVideoInRtpWasPusi: Boolean? = null
+    private var sawVideoInRtpPacket = false
 
     private val videoBuffer = ByteArrayOutputStream(256 * 1024)
     private val audioBuffer = ByteArrayOutputStream(8 * 1024)
@@ -71,6 +81,14 @@ class TsDemuxer(
         seenNonZeroAudioCc = false
         discardingOversizedVideo = false
         pmtLocked = false
+        markerProbeDone = false
+        prevVideoRtpHadMarker = false
+        markerProbeAligned = 0
+        markerProbeMisaligned = 0
+        markerProbeMarkersSeen = 0
+        markerProbeTotalVideoPackets = 0
+        firstVideoInRtpWasPusi = null
+        sawVideoInRtpPacket = false
     }
 
     /**
@@ -89,6 +107,8 @@ class TsDemuxer(
         }
         var pos = offset
         val end = offset + length
+        sawVideoInRtpPacket = false
+        firstVideoInRtpWasPusi = null
 
         while (pos + 188 <= end) {
             // Find 0x47 sync byte
@@ -99,6 +119,30 @@ class TsDemuxer(
 
             parseTsPacket(payload, pos)
             pos += 188
+        }
+
+        if (!markerProbeDone && sawVideoInRtpPacket) {
+            markerProbeTotalVideoPackets++
+            if (prevVideoRtpHadMarker) {
+                if (firstVideoInRtpWasPusi == true) {
+                    markerProbeAligned++
+                } else {
+                    markerProbeMisaligned++
+                }
+                if (markerProbeAligned + markerProbeMisaligned >= 200) {
+                    markerProbeDone = true
+                    onMarkerProbeResult?.invoke(
+                        markerProbeAligned,
+                        markerProbeMisaligned,
+                        markerProbeMarkersSeen,
+                        markerProbeTotalVideoPackets
+                    )
+                }
+            }
+            if (markerBit) {
+                markerProbeMarkersSeen++
+            }
+            prevVideoRtpHadMarker = markerBit
         }
 
         if (flushOnMarker && markerBit && !discardingOversizedVideo) {
@@ -175,6 +219,12 @@ class TsDemuxer(
 
         // 4. Demux Video Stream
         if (pid == videoPid && videoPid != -1) {
+            if (!markerProbeDone) {
+                if (!sawVideoInRtpPacket) {
+                    sawVideoInRtpPacket = true
+                    firstVideoInRtpWasPusi = payloadUnitStart
+                }
+            }
             if (cc != 0) seenNonZeroVideoCc = true
             if (seenNonZeroVideoCc && !payloadUnitStart && lastVideoCc != -1) {
                 if (cc == lastVideoCc) return // Duplicate continuation packet
