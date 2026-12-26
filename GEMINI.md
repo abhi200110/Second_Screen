@@ -1167,3 +1167,10 @@ sequenceDiagram
     - Confirmed `c2.qti.avc.decoder.low_latency` active with `frame-rate=60`, `0` crashes, `0` errors, `0` dropped input buffers, and `[RTP] Observed RTP Marker bit (M=1) on PT=33 stream` (`flushOnMarker` remains `false` until end-of-frame alignment is confirmed).
     - **Balanced (16-frame queue + `.low_latency`)**: sustained **`59.4–59.8 FPS`**, `1` startup overflow (`0` steady), `2` IDRs (`0` steady), `gfxinfo` `11.87%` jank (`24 ms` p90 / `42 ms` p95 / `200 ms` p99 / `14 ms` GPU p99), UI thread `< 1%` CPU.
     - **Ultra-Low Latency (4-frame queue + `.low_latency`)**: confirmed active in `secondscreen_prefs.xml`; `57.8–58.9 FPS` between 2.4 GHz clumps, brief dips (`37–43 FPS`) on `4/4` clump overflows (`5` logged / `5` suppressed, `4` IDRs). (Recommendation: `Balanced` on 2.4 GHz, `Ultra-Low Latency` + `720p` on 2.4 GHz or `1080p` on 5 GHz.)
+
+### Production Release v1.6.1: Low-Latency Decoder, Stylus/UIBC Hardening & Auto-Hide Overlay (`fix/release-v1.6.1`)
+- **Version**: `1.6.1` (`versionCode = 9` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.6.1`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.6.1)
+- **Summary**: Integrates `fix/p2p-uibc-touch` (P2P socket binding, HIDC absolute mouse & stylus/palm routing, security/concurrency hardening, 2.4 GHz telemetry & bitrate cap, hardware low-latency decoder selection with `KEY_FRAME_RATE = 60`, burst-overflow IDR protection, RTP OOO loss recovery, hardware HEVC capability gate, theme persistence, lint cleanup, and auto-hiding fullscreen overlay pill revealed via notification bar / top-edge swipe).
+- **Verification**: `100` unit tests passing per variant (`0` failures, `0` skipped), `0` lint errors (`12` warnings), clean debug + release builds, and live OnePlus Pad 2 + Windows 11 Direct P2P verification (`59.4–59.8 FPS` steady in `Balanced` + `c2.qti.avc.decoder.low_latency`).
