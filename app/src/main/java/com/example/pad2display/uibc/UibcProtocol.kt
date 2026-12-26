@@ -103,12 +103,50 @@ data class TouchPointer(
 object UibcProtocol {
 
     /**
-     * Standard Windows Multi-Touch Touchscreen HID Report Descriptor (75 octets).
+     * Windows Absolute Mouse HID Report Descriptor (no Report ID, 5-byte Input Report).
+     *
+     * Maps 3 buttons + 15-bit X/Y coordinates (0..32767) cleanly through Windows VHF without
+     * requiring bidirectional Feature Reports (`GET_FEATURE`) or Scan Time clocks.
+     */
+    val WINDOWS_MOUSE_REPORT_DESCRIPTOR = byteArrayOf(
+        0x05.toByte(), 0x01.toByte(),         // USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x02.toByte(),         // USAGE (Mouse)
+        0xA1.toByte(), 0x01.toByte(),         // COLLECTION (Application)
+        0x09.toByte(), 0x01.toByte(),         //   USAGE (Pointer)
+        0xA1.toByte(), 0x00.toByte(),         //   COLLECTION (Physical)
+        0x05.toByte(), 0x09.toByte(),         //     USAGE_PAGE (Button)
+        0x19.toByte(), 0x01.toByte(),         //     USAGE_MINIMUM (Button 1)
+        0x29.toByte(), 0x03.toByte(),         //     USAGE_MAXIMUM (Button 3)
+        0x15.toByte(), 0x00.toByte(),         //     LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x01.toByte(),         //     LOGICAL_MAXIMUM (1)
+        0x95.toByte(), 0x03.toByte(),         //     REPORT_COUNT (3)
+        0x75.toByte(), 0x01.toByte(),         //     REPORT_SIZE (1)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
+        0x75.toByte(), 0x05.toByte(),         //     REPORT_SIZE (5)
+        0x81.toByte(), 0x03.toByte(),         //     INPUT (Cnst,Var,Abs)
+        0x05.toByte(), 0x01.toByte(),         //     USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(),         //     USAGE (X)
+        0x09.toByte(), 0x31.toByte(),         //     USAGE (Y)
+        0x15.toByte(), 0x00.toByte(),         //     LOGICAL_MINIMUM (0)
+        0x26.toByte(), 0xFF.toByte(), 0x7F.toByte(), // LOGICAL_MAXIMUM (32767)
+        0x35.toByte(), 0x00.toByte(),         //     PHYSICAL_MINIMUM (0)
+        0x46.toByte(), 0xFF.toByte(), 0x7F.toByte(), // PHYSICAL_MAXIMUM (32767)
+        0x75.toByte(), 0x10.toByte(),         //     REPORT_SIZE (16)
+        0x95.toByte(), 0x02.toByte(),         //     REPORT_COUNT (2)
+        0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs)
+        0xC0.toByte(),                        //   END_COLLECTION
+        0xC0.toByte()                         // END_COLLECTION
+    )
+
+    /**
+     * Standard Windows Multi-Touch Touchscreen HID Report Descriptor (Report ID 1 Input).
      *
      * Grounded in:
-     * - Microsoft Learn: "Sample Report Descriptors for Windows Touchscreen Devices"
+     * - Microsoft Learn: "Required HID Top-Level Collection" & "Sample Report Descriptors for Windows Touchscreen Devices"
      * - USB HID Usage Tables for Digitizers (Usage Page 0x0D, Touch Screen 0x04)
-     * - Declares 15-bit high-resolution absolute coordinates (0..32767) mapped to the active display.
+     * - Includes Physical cm scaling, Scan Time (0x56, 100µs units), and Contact Count (0x54)
+     *   without a Feature Report (0xB1) since WUDFHost/VHF UIBC is unidirectional.
      */
     val WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR = byteArrayOf(
         0x05.toByte(), 0x0D.toByte(),         // USAGE_PAGE (Digitizers)
@@ -124,32 +162,44 @@ object UibcProtocol {
         0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
         0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
         0x09.toByte(), 0x32.toByte(),         //       USAGE (In Range)
-        0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
         0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
         0x95.toByte(), 0x06.toByte(),         //       REPORT_COUNT (6) - Padding to 1 byte
         0x81.toByte(), 0x03.toByte(),         //       INPUT (Cnst,Ary,Abs)
         0x75.toByte(), 0x08.toByte(),         //       REPORT_SIZE (8)
         0x09.toByte(), 0x51.toByte(),         //       USAGE (Contact Identifier)
         0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
+        0x25.toByte(), 0x7F.toByte(),         //       LOGICAL_MAXIMUM (127)
         0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
         0x05.toByte(), 0x01.toByte(),         //       USAGE_PAGE (Generic Desktop)
         0x26.toByte(), 0xFF.toByte(), 0x7F.toByte(), // LOGICAL_MAXIMUM (32767)
         0x75.toByte(), 0x10.toByte(),         //       REPORT_SIZE (16)
-        0x55.toByte(), 0x00.toByte(),         //       UNIT_EXPONENT (0)
-        0x65.toByte(), 0x00.toByte(),         //       UNIT (None)
+        0x55.toByte(), 0x0E.toByte(),         //       UNIT_EXPONENT (-2)
+        0x65.toByte(), 0x11.toByte(),         //       UNIT (SI Lin:Distance / Centimeter)
         0x09.toByte(), 0x30.toByte(),         //       USAGE (X)
         0x35.toByte(), 0x00.toByte(),         //       PHYSICAL_MINIMUM (0)
-        0x46.toByte(), 0xFF.toByte(), 0x7F.toByte(), // PHYSICAL_MAXIMUM (32767)
-        0x95.toByte(), 0x01.toByte(),         //       REPORT_COUNT (1)
+        0x46.toByte(), 0x60.toByte(), 0x09.toByte(), // PHYSICAL_MAXIMUM (2400 = 24.00 cm)
         0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
         0x09.toByte(), 0x31.toByte(),         //       USAGE (Y)
+        0x46.toByte(), 0x78.toByte(), 0x06.toByte(), // PHYSICAL_MAXIMUM (1656 = 16.56 cm)
         0x81.toByte(), 0x02.toByte(),         //       INPUT (Data,Var,Abs)
         0xC0.toByte(),                        //     END_COLLECTION (Logical)
         0x05.toByte(), 0x0D.toByte(),         //   USAGE_PAGE (Digitizers)
-        0x09.toByte(), 0x54.toByte(),         //   USAGE (Contact count)
-        0x25.toByte(), 0x7F.toByte(),         //   LOGICAL_MAXIMUM (127)
+        0x55.toByte(), 0x0C.toByte(),         //   UNIT_EXPONENT (-4: 100us ticks)
+        0x66.toByte(), 0x01.toByte(), 0x10.toByte(), // UNIT (SI Lin:Time / Seconds)
+        0x47.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00.toByte(), 0x00.toByte(), // PHYSICAL_MAXIMUM (65535)
+        0x27.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00.toByte(), 0x00.toByte(), // LOGICAL_MAXIMUM (65535)
+        0x75.toByte(), 0x10.toByte(),         //   REPORT_SIZE (16)
         0x95.toByte(), 0x01.toByte(),         //   REPORT_COUNT (1)
+        0x09.toByte(), 0x56.toByte(),         //   USAGE (Scan Time)
+        0x81.toByte(), 0x02.toByte(),         //   INPUT (Data,Var,Abs)
+        0x09.toByte(), 0x54.toByte(),         //   USAGE (Contact count)
+        0x55.toByte(), 0x00.toByte(),         //   UNIT_EXPONENT (0)
+        0x65.toByte(), 0x00.toByte(),         //   UNIT (None)
+        0x35.toByte(), 0x00.toByte(),         //   PHYSICAL_MINIMUM (0)
+        0x45.toByte(), 0x00.toByte(),         //   PHYSICAL_MAXIMUM (0)
+        0x25.toByte(), 0x7F.toByte(),         //   LOGICAL_MAXIMUM (127)
         0x75.toByte(), 0x08.toByte(),         //   REPORT_SIZE (8)
+        0x95.toByte(), 0x01.toByte(),         //   REPORT_COUNT (1)
         0x81.toByte(), 0x02.toByte(),         //   INPUT (Data,Var,Abs)
         0xC0.toByte()                         // END_COLLECTION (Application)
     )
@@ -269,13 +319,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 0 Generic)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.GENERIC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 0 Generic)
+            val octet1 = (UibcInputCategory.GENERIC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Length (16 bits)
             putShort(totalLength.toShort())
@@ -347,13 +398,14 @@ object UibcProtocol {
         val buffer = ByteBuffer.allocate(totalLength).apply {
             order(ByteOrder.BIG_ENDIAN)
 
-            // Octet 0: Version (3 bits = 0) | T (1 bit) | Input Category (4 bits = 0 Generic)
+            // Octet 0: Version (3 bits = 0) | T (1 bit) | Reserved (4 bits = 0)
             val tBit = if (hasTimestamp) 1 else 0
-            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4) or (UibcInputCategory.GENERIC.value and 0x0F)
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
             put(octet0.toByte())
 
-            // Octet 1: Reserved (8 bits = 0x00)
-            put(0.toByte())
+            // Octet 1: Reserved (4 bits = 0) | Input Category (4 bits = 0 Generic)
+            val octet1 = (UibcInputCategory.GENERIC.value and 0x0F)
+            put(octet1.toByte())
 
             // Octets 2-3: Length (16 bits)
             putShort(totalLength.toShort())
@@ -463,6 +515,7 @@ object UibcProtocol {
      * @param videoWidth Negotiated video width (e.g. 1920, 3000)
      * @param videoHeight Negotiated video height (e.g. 1080, 2120)
      * @param timestamp Optional 16-bit RTP timestamp
+     * @param scanTime 16-bit digitizer scan time in 100us units
      */
     fun buildHidcTouchReportPacket(
         isDown: Boolean,
@@ -471,7 +524,8 @@ object UibcProtocol {
         normY: Int,
         videoWidth: Int,
         videoHeight: Int,
-        timestamp: Int? = null
+        timestamp: Int? = null,
+        scanTime: Int = ((System.nanoTime() / 100_000L) and 0xFFFFL).toInt()
     ): ByteArray {
         val hasTimestamp = timestamp != null
         val headerSize = if (hasTimestamp) 6 else 4
@@ -479,8 +533,8 @@ object UibcProtocol {
         val hidX = ((normX.toDouble() / videoWidth.coerceAtLeast(1)) * 32767.0).toInt().coerceIn(0, 32767)
         val hidY = ((normY.toDouble() / videoHeight.coerceAtLeast(1)) * 32767.0).toInt().coerceIn(0, 32767)
 
-        val reportSize = 8 // 1 ReportID + 1 Tip/Range + 1 ContactID + 2 X + 2 Y + 1 ContactCount
-        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 13 bytes
+        val reportSize = 10 // 1 ReportID + 1 Tip/Range + 1 ContactID + 2 X + 2 Y + 2 ScanTime + 1 ContactCount
+        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 15 bytes
         val unpaddedTotalLength = headerSize + hidcMessageLength
         val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
         val totalLength = unpaddedTotalLength + paddingNeeded
@@ -511,10 +565,10 @@ object UibcProtocol {
             put(HidType.MULTI_TOUCH.value.toByte())
             // 3. Usage (1 octet: Input Report = 0)
             put(HidUsage.INPUT_REPORT.value.toByte())
-            // 4. Length of HIDC (2 octets: 8)
+            // 4. Length of HIDC (2 octets: 10)
             putShort(reportSize.toShort())
 
-            // 5. Touch Report (8 octets, Little Endian for HID values per USB HID specification)
+            // 5. Touch Report (10 octets, Little Endian for HID values per USB HID specification)
             // Byte 0: Report ID (0x01)
             put(0x01.toByte())
             // Byte 1: Tip Switch (bit 0) | In Range (bit 1) -> 0x03 when down, 0x00 when lifted
@@ -528,9 +582,74 @@ object UibcProtocol {
             // Bytes 5-6: Y coordinate (16-bit little endian)
             put((hidY and 0xFF).toByte())
             put(((hidY shr 8) and 0xFF).toByte())
-            // Byte 7: Contact count (1 when down/touching, 0 on lift-off per USB HID / Windows Digitizer spec)
-            val contactCount = if (isDown) 1 else 0
-            put(contactCount.toByte())
+            // Bytes 7-8: Scan Time (16-bit little endian, 100us units)
+            put((scanTime and 0xFF).toByte())
+            put(((scanTime shr 8) and 0xFF).toByte())
+            // Byte 9: Contact count = 1 for both touch down and lift-off reports so Windows parses Tip Switch 1 -> 0
+            put(1.toByte())
+
+            if (paddingNeeded > 0) {
+                put(0.toByte())
+            }
+        }
+
+        return buffer.array()
+    }
+
+    /**
+     * Constructs a WFD UIBC HIDC Absolute Mouse Input Report packet matching [WINDOWS_MOUSE_REPORT_DESCRIPTOR].
+     * Maps normalized video coordinates to 15-bit absolute pointer coordinates (0..32767) without requiring
+     * Windows Touchscreen Feature Reports or Scan Time clocks.
+     */
+    fun buildHidcAbsoluteMouseReportPacket(
+        buttons: Int,
+        normX: Int,
+        normY: Int,
+        videoWidth: Int,
+        videoHeight: Int,
+        timestamp: Int? = null
+    ): ByteArray {
+        val hasTimestamp = timestamp != null
+        val headerSize = if (hasTimestamp) 6 else 4
+
+        val absX = ((normX.toDouble() / videoWidth.coerceAtLeast(1)) * 32767.0).toInt().coerceIn(0, 32767)
+        val absY = ((normY.toDouble() / videoHeight.coerceAtLeast(1)) * 32767.0).toInt().coerceIn(0, 32767)
+
+        val reportSize = 5 // 1 buttons + 2 absX + 2 absY
+        val hidcMessageLength = 1 + 1 + 1 + 2 + reportSize // 10 bytes
+        val unpaddedTotalLength = headerSize + hidcMessageLength
+        val paddingNeeded = if (unpaddedTotalLength % 2 != 0) 1 else 0
+        val totalLength = unpaddedTotalLength + paddingNeeded
+
+        val buffer = ByteBuffer.allocate(totalLength).apply {
+            order(ByteOrder.BIG_ENDIAN)
+
+            val tBit = if (hasTimestamp) 1 else 0
+            val octet0 = ((0 and 0x07) shl 5) or ((tBit and 0x01) shl 4)
+            put(octet0.toByte())
+
+            val octet1 = (UibcInputCategory.HIDC.value and 0x0F)
+            put(octet1.toByte())
+
+            putShort(totalLength.toShort())
+
+            if (hasTimestamp) {
+                putShort((timestamp!! and 0xFFFF).toShort())
+            }
+
+            put(HidInputPath.USB.value.toByte())
+            put(HidType.MOUSE.value.toByte())
+            put(HidUsage.INPUT_REPORT.value.toByte())
+            putShort(reportSize.toShort())
+
+            // Byte 0: Buttons (bit 0 = Left, bit 1 = Right, bit 2 = Middle)
+            put((buttons and 0x07).toByte())
+            // Bytes 1-2: Absolute X (16-bit LE, 0..32767)
+            put((absX and 0xFF).toByte())
+            put(((absX shr 8) and 0xFF).toByte())
+            // Bytes 3-4: Absolute Y (16-bit LE, 0..32767)
+            put((absY and 0xFF).toByte())
+            put(((absY shr 8) and 0xFF).toByte())
 
             if (paddingNeeded > 0) {
                 put(0.toByte())

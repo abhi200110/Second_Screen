@@ -1,8 +1,11 @@
 package com.example.pad2display.media
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import android.view.Surface
 import com.example.pad2display.BuildConfig
@@ -67,6 +70,9 @@ class VideoDecoder(
     @Volatile
     private var lastLoggedCodecErrorMs = 0L
     @Volatile
+    private var lastLoggedOverflowMs = 0L
+    private var suppressedOverflowLogs = 0
+    @Volatile
     private var awaitingKeyframe = false
 
     val framesRenderedCount: Long
@@ -129,21 +135,28 @@ class VideoDecoder(
         }
     }
 
-    @Synchronized
+    private data class DetachedCodec(
+        val codec: MediaCodec?,
+        val inputJob: Job?,
+        val outputJob: Job?
+    )
+
     fun setCodecType(newType: VideoCodecType) {
-        if (_activeCodecType.value == newType) return
-        val oldType = _activeCodecType.value
-        log("Switching video codec standard: ${oldType.displayName} -> ${newType.displayName}")
-        _activeCodecType.value = newType
-        _decoderName.value = newType.defaultDecoderName
+        val surface = synchronized(this) {
+            if (_activeCodecType.value == newType) return
+            val oldType = _activeCodecType.value
+            log("Switching video codec standard: ${oldType.displayName} -> ${newType.displayName}")
+            _activeCodecType.value = newType
+            _decoderName.value = newType.defaultDecoderName
 
-        // Reset parameter sets for new codec type
-        cachedVps = null
-        cachedSps = null
-        cachedPps = null
-        pendingKeyframe = null
+            // Reset parameter sets for new codec type
+            cachedVps = null
+            cachedSps = null
+            cachedPps = null
+            pendingKeyframe = null
+            renderSurface
+        }
 
-        val surface = renderSurface
         if (surface != null && surface.isValid) {
             initCodec(surface)
             onRequestKeyframe?.invoke()
@@ -153,53 +166,68 @@ class VideoDecoder(
     fun isSurfaceAttached(surface: Surface): Boolean =
         renderSurface === surface && codec != null && isConfigured
 
-    @Synchronized
     fun setSurface(surface: Surface?) {
         if (surface != null && surface.isValid) {
-            val hasCsd = cachedSps != null && cachedPps != null &&
-                (_activeCodecType.value != VideoCodecType.HEVC || cachedVps != null)
-            if (renderSurface === surface && ((codec != null && isConfigured) || !hasCsd)) {
-                return
-            }
-            renderSurface = surface
-            val c = codec
-            if (c != null && isConfigured) {
-                try {
-                    c.setOutputSurface(surface)
-                    log("Dynamically re-attached Surface to active hardware decoder (${_activeFormat.value?.displayString ?: "running"})")
-                    // Request fresh IDR keyframe to paint the new surface immediately
-                    onRequestKeyframe?.invoke()
+            val needsInit = synchronized(this) {
+                val hasCsd = cachedSps != null && cachedPps != null &&
+                    (_activeCodecType.value != VideoCodecType.HEVC || cachedVps != null)
+                if (renderSurface === surface && ((codec != null && isConfigured) || !hasCsd)) {
                     return
-                } catch (e: Exception) {
-                    log("Dynamic setOutputSurface failed ($e), re-initializing codec on new surface")
+                }
+                renderSurface = surface
+                val c = codec
+                if (c != null && isConfigured) {
+                    try {
+                        c.setOutputSurface(surface)
+                        log("Dynamically re-attached Surface to active hardware decoder (${_activeFormat.value?.displayString ?: "running"})")
+                        false
+                    } catch (e: Exception) {
+                        log("Dynamic setOutputSurface failed ($e), re-initializing codec on new surface")
+                        true
+                    }
+                } else {
+                    true
                 }
             }
-            initCodec(surface)
+            if (needsInit) {
+                initCodec(surface)
+            }
+            // Request fresh IDR keyframe to paint the new surface immediately
             onRequestKeyframe?.invoke()
         } else {
-            renderSurface = surface
+            synchronized(this) {
+                renderSurface = surface
+            }
             // When surface is detached (e.g. app in background or device rotating),
             // do not release codec immediately so SPS/PPS state and decoder continuity are kept alive!
             log("Surface detached (in background / rotating). Decoder keeping state alive.")
         }
     }
 
-    @Synchronized
     private fun initCodec(surface: Surface) {
-        releaseCodec()
-        val currentType = _activeCodecType.value
-        val vps = cachedVps
-        val sps = cachedSps
-        val pps = cachedPps
-        val hasCompleteCsd = sps != null && pps != null &&
-            (currentType != VideoCodecType.HEVC || vps != null)
-        if (!hasCompleteCsd) {
-            // Defer MediaCodec creation until the first SPS/PPS keyframe arrives so the codec is configured once cleanly.
-            renderSurface = surface
-            log("Surface ready; waiting for initial ${currentType.displayName} SPS/PPS before starting decoder")
-            return
-        }
-        try {
+        val detached = synchronized(this) { detachCodecLocked() }
+        finishReleaseCodec(detached)
+
+        synchronized(this) {
+            if (renderSurface !== surface || !surface.isValid) {
+                return
+            }
+            val currentType = _activeCodecType.value
+            val vps = cachedVps
+            val sps = cachedSps
+            val pps = cachedPps
+            val hasCompleteCsd = sps != null && pps != null &&
+                (currentType != VideoCodecType.HEVC || vps != null)
+            if (!hasCompleteCsd) {
+                // Defer MediaCodec creation until the first SPS/PPS keyframe arrives so the codec is configured once cleanly.
+                renderSurface = surface
+                log("Surface ready; waiting for initial ${currentType.displayName} SPS/PPS before starting decoder")
+                return
+            }
+            if (codec != null && isConfigured) {
+                return
+            }
+            try {
             val formatWithOperatingRate = buildDecoderFormat(
                 codecType = currentType,
                 vps = vps,
@@ -216,14 +244,16 @@ class VideoDecoder(
             )
             val hasCsd = true
 
-            val newCodec = MediaCodec.createDecoderByType(currentType.mimeType)
-            try {
-                newCodec.configure(formatWithOperatingRate, surface, null, 0)
+            val preferredCodec = createPreferredDecoder(currentType.mimeType)
+            val preferredName = preferredCodec.name
+            val newCodec: MediaCodec = try {
+                preferredCodec.configure(formatWithOperatingRate, surface, null, 0)
+                preferredCodec
             } catch (firstEx: Exception) {
                 // Retry without 120fps operating-rate hint for 60Hz-capped SoC decoders
-                log("Decoder rejected KEY_OPERATING_RATE=120 (${firstEx.message}); retrying standard low-latency format")
+                log("Decoder $preferredName rejected KEY_OPERATING_RATE=120 (${firstEx.message}); retrying standard low-latency format")
                 try {
-                    newCodec.reset()
+                    preferredCodec.reset()
                     val fallbackFormat = buildDecoderFormat(
                         codecType = currentType,
                         vps = vps,
@@ -231,10 +261,27 @@ class VideoDecoder(
                         pps = pps,
                         includeOperatingRate = false
                     )
-                    newCodec.configure(fallbackFormat, surface, null, 0)
-                } catch (retryEx: Exception) {
-                    try { newCodec.release() } catch (_: Exception) {}
-                    throw retryEx
+                    preferredCodec.configure(fallbackFormat, surface, null, 0)
+                    preferredCodec
+                } catch (_: Exception) {
+                    try { preferredCodec.release() } catch (_: Exception) {}
+                    // If a vendor low-latency decoder rejected configuration, retry with system default decoder
+                    val defaultCodec = MediaCodec.createDecoderByType(currentType.mimeType)
+                    try {
+                        val fallbackFormat = buildDecoderFormat(
+                            codecType = currentType,
+                            vps = vps,
+                            sps = sps,
+                            pps = pps,
+                            includeOperatingRate = false
+                        )
+                        defaultCodec.configure(fallbackFormat, surface, null, 0)
+                        log("Fell back to default decoder ${defaultCodec.name} after $preferredName failed")
+                    } catch (fallbackEx: Exception) {
+                        try { defaultCodec.release() } catch (_: Exception) {}
+                        throw fallbackEx
+                    }
+                    defaultCodec
                 }
             }
             newCodec.start()
@@ -247,8 +294,17 @@ class VideoDecoder(
             _decoderName.value = newCodec.name
             log("Hardware ${currentType.displayName} Video Decoder started on Surface (${newCodec.name})")
 
-            // Start dedicated input feeding worker (interruptible blocking take avoids idle poll wakeups)
+            // Start dedicated input feeding worker (URGENT_DISPLAY priority prevents starvation during heavy pen input)
             inputJob = scope.launch {
+                val tid = Process.myTid()
+                val prevPriority = try {
+                    Process.getThreadPriority(tid).also {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+                try {
                 while (isActive) {
                     val unit = try {
                         runInterruptible { inputQueue.take() }
@@ -262,7 +318,14 @@ class VideoDecoder(
                     if (!isConfigured) continue
 
                     try {
-                        val inIndex = c.dequeueInputBuffer(10000)
+                        val maxAttempts = if (unit.isKeyframe) 4 else 2
+                        var inIndex = -1
+                        var attempt = 0
+                        while (attempt < maxAttempts && isActive && isConfigured) {
+                            inIndex = c.dequeueInputBuffer(if (unit.isKeyframe) 15000 else 10000)
+                            if (inIndex >= 0) break
+                            attempt++
+                        }
                         if (inIndex >= 0) {
                             val inBuffer: ByteBuffer? = c.getInputBuffer(inIndex)
                             if (inBuffer != null) {
@@ -277,6 +340,13 @@ class VideoDecoder(
                                     c.queueInputBuffer(inIndex, 0, unit.length, unit.ptsUs, flags)
                                 }
                             }
+                        } else if (isActive && isConfigured) {
+                            synchronized(queueStateLock) {
+                                awaitingKeyframe = true
+                                inputQueue.clear()
+                            }
+                            log("Warning: Dropped ${if (unit.isKeyframe) "IDR keyframe" else "P-frame"} (no decoder input buffer after $maxAttempts tries); requesting IDR")
+                            onRequestKeyframe?.invoke()
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -290,12 +360,26 @@ class VideoDecoder(
                         }
                     }
                 }
+                } finally {
+                    if (prevPriority != null && Process.myTid() == tid) {
+                        try { Process.setThreadPriority(tid, prevPriority) } catch (_: Throwable) {}
+                    }
+                }
             }
 
-            // Start output buffer polling loop
+            // Start output buffer polling loop (URGENT_DISPLAY priority for consistent low-latency rendering)
             outputJob = scope.launch {
+                val tid = Process.myTid()
+                val prevPriority = try {
+                    Process.getThreadPriority(tid).also {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
                 val bufferInfo = MediaCodec.BufferInfo()
                 var lastRenderTime = System.currentTimeMillis()
+                try {
 
                 while (isActive) {
                     val c = codec ?: break
@@ -356,14 +440,20 @@ class VideoDecoder(
                         }
                     }
                 }
+                } finally {
+                    if (prevPriority != null && Process.myTid() == tid) {
+                        try { Process.setThreadPriority(tid, prevPriority) } catch (_: Throwable) {}
+                    }
+                }
             }
 
             // If a cached keyframe was stored before surface attached, queue it immediately
             pendingKeyframe?.let { kf ->
                 inputQueue.offer(AccessUnit(kf, kf.size, System.nanoTime() / 1000, true))
             }
-        } catch (e: Exception) {
-            log("Failed to initialize MediaCodec (${currentType.mimeType}): ${e.message}")
+            } catch (e: Exception) {
+                log("Failed to initialize MediaCodec (${currentType.mimeType}): ${e.message}")
+            }
         }
     }
 
@@ -372,6 +462,7 @@ class VideoDecoder(
      * Extracts VPS/SPS/PPS, caches keyframes, and submits asynchronously to input queue.
      */
     fun decodeAccessUnit(data: ByteArray, length: Int, ptsUs: Long) {
+        if (length <= 0 || length > data.size) return
         val isHevc = _activeCodecType.value == VideoCodecType.HEVC
         val nals = extractNalUnits(data, length, isHevc)
         var hasKeyframe = false
@@ -440,6 +531,9 @@ class VideoDecoder(
         }
 
         var requestKeyframeForOverflow = false
+        var trimmedToQueuedIdr = false
+        var overflowQueuedCount = 0
+        var overflowCap = 0
         synchronized(queueStateLock) {
             if (hasKeyframe) {
                 awaitingKeyframe = false
@@ -450,18 +544,45 @@ class VideoDecoder(
                 return
             }
 
-            // Dynamic queue cap driven by LatencyProfile (4 / 16 / 36 frames) prevents wireless latency buildup
+            // Dynamic queue cap driven by LatencyProfile (4 / 16 / 36 frames) prevents wireless latency buildup.
+            // Allow transient Wi-Fi arrival burst headroom when an IDR is already queued so bursts do not
+            // thrash the GOP or spam wfd_idr_request.
             val maxQueued = _latencyProfile.value.maxQueueFrames
             if (inputQueue.size >= maxQueued && !hasKeyframe) {
-                awaitingKeyframe = true
-                inputQueue.clear()
-                requestKeyframeForOverflow = true
+                overflowQueuedCount = inputQueue.size
+                overflowCap = maxQueued
+                val queued = inputQueue.toList()
+                val lastIdrIdx = queued.indexOfLast { it.isKeyframe }
+                val burstCap = minOf(60, maxQueued + 12)
+                if (lastIdrIdx > 0) {
+                    // Trim stale frames strictly before the newest queued IDR to free headroom immediately
+                    inputQueue.clear()
+                    for (i in lastIdrIdx until queued.size) {
+                        inputQueue.offer(queued[i])
+                    }
+                    val payload = if (length == data.size) data else data.copyOf(length)
+                    if (inputQueue.size < burstCap) {
+                        inputQueue.offer(AccessUnit(payload, length, ptsUs, false))
+                    }
+                    trimmedToQueuedIdr = true
+                } else if (lastIdrIdx == 0 && inputQueue.size < burstCap) {
+                    // IDR is still at head of queue during a brief Wi-Fi clump; absorb burst without dropping GOP
+                    val payload = if (length == data.size) data else data.copyOf(length)
+                    inputQueue.offer(AccessUnit(payload, length, ptsUs, false))
+                } else {
+                    awaitingKeyframe = true
+                    inputQueue.clear()
+                    requestKeyframeForOverflow = true
+                }
             } else {
                 val payload = if (length == data.size) data else data.copyOf(length)
                 inputQueue.offer(AccessUnit(payload, length, ptsUs, hasKeyframe))
             }
         }
-        if (requestKeyframeForOverflow) {
+        if (trimmedToQueuedIdr) {
+            logOverflowThrottled("Decoder input queue overflow ($overflowQueuedCount/$overflowCap frames); trimmed backlog to newest queued IDR")
+        } else if (requestKeyframeForOverflow) {
+            logOverflowThrottled("Decoder input queue overflow ($overflowQueuedCount/$overflowCap frames); dropping backlog & requesting IDR")
             onRequestKeyframe?.invoke()
         }
     }
@@ -472,26 +593,31 @@ class VideoDecoder(
     internal val queuedFrameCountForTest: Int
         get() = inputQueue.size
 
-    fun releaseCodec() {
-        val prevCodec: MediaCodec?
-        val prevIn: Job?
-        val prevOut: Job?
-        synchronized(this) {
-            prevCodec = codec
-            prevIn = inputJob
-            prevOut = outputJob
-            isConfigured = false
-            configuredWithCsd = false
-            codec = null
-            inputJob = null
-            outputJob = null
-            synchronized(queueStateLock) {
-                awaitingKeyframe = false
-                inputQueue.clear()
-            }
+    private fun detachCodecLocked(): DetachedCodec? {
+        val prevCodec = codec
+        val prevIn = inputJob
+        val prevOut = outputJob
+        isConfigured = false
+        configuredWithCsd = false
+        codec = null
+        inputJob = null
+        outputJob = null
+        synchronized(queueStateLock) {
+            awaitingKeyframe = false
+            inputQueue.clear()
         }
+        return if (prevCodec != null || prevIn != null || prevOut != null) {
+            DetachedCodec(prevCodec, prevIn, prevOut)
+        } else {
+            null
+        }
+    }
 
-        // Join workers outside the lock before stopping/releasing MediaCodec so workers never race with native teardown
+    private fun finishReleaseCodec(detached: DetachedCodec?) {
+        if (detached == null) return
+        val prevIn = detached.inputJob
+        val prevOut = detached.outputJob
+        // Join workers outside any lock before stopping/releasing MediaCodec so workers never race with native teardown
         if (prevIn != null || prevOut != null) {
             try {
                 runBlocking {
@@ -503,6 +629,7 @@ class VideoDecoder(
             } catch (_: Exception) {}
         }
 
+        val prevCodec = detached.codec
         if (prevCodec != null) {
             try {
                 prevCodec.stop()
@@ -513,16 +640,23 @@ class VideoDecoder(
         _activeFormat.value = null
     }
 
-    @Synchronized
-    private fun reconfigureWithCsdIfNeeded(): Boolean {
-        if (configuredWithCsd) return false
-        val surface = renderSurface ?: return false
-        if (!surface.isValid) return false
-        val sps = cachedSps ?: return false
-        val pps = cachedPps ?: return false
-        if (_activeCodecType.value == VideoCodecType.HEVC && cachedVps == null) return false
+    fun releaseCodec() {
+        val detached = synchronized(this) { detachCodecLocked() }
+        finishReleaseCodec(detached)
+    }
 
-        log("Bootstrapping decoder with initial stream CSD (SPS ${sps.size}B, PPS ${pps.size}B)...")
+    private fun reconfigureWithCsdIfNeeded(): Boolean {
+        val surface = synchronized(this) {
+            if (configuredWithCsd) return false
+            val s = renderSurface ?: return false
+            if (!s.isValid) return false
+            val sps = cachedSps ?: return false
+            val pps = cachedPps ?: return false
+            if (_activeCodecType.value == VideoCodecType.HEVC && cachedVps == null) return false
+
+            log("Bootstrapping decoder with initial stream CSD (SPS ${sps.size}B, PPS ${pps.size}B)...")
+            s
+        }
         initCodec(surface)
         return true
     }
@@ -535,6 +669,8 @@ class VideoDecoder(
         includeOperatingRate: Boolean
     ): MediaFormat {
         val format = MediaFormat.createVideoFormat(codecType.mimeType, 1920, 1080)
+        // Explicit 60 fps hint prevents Qualcomm C2 decoder from defaulting to frame-rate=1 & deep reorder queues
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
         // Low latency & realtime decoding flags for Snapdragon / Android 11+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
@@ -559,14 +695,19 @@ class VideoDecoder(
         return format
     }
 
-    @Synchronized
     fun resetSession() {
-        awaitingKeyframe = false
-        releaseCodec()
-        cachedVps = null
-        cachedSps = null
-        cachedPps = null
-        pendingKeyframe = null
+        val detached = synchronized(this) {
+            synchronized(queueStateLock) {
+                awaitingKeyframe = false
+            }
+            val d = detachCodecLocked()
+            cachedVps = null
+            cachedSps = null
+            cachedPps = null
+            pendingKeyframe = null
+            d
+        }
+        finishReleaseCodec(detached)
     }
 
     fun release() {
@@ -642,5 +783,74 @@ class VideoDecoder(
 
     private fun log(msg: String) {
         onLog("[Decoder] $msg")
+    }
+
+    private fun logOverflowThrottled(msg: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastLoggedOverflowMs >= 1000L) {
+            val extra = if (suppressedOverflowLogs > 0) " (+$suppressedOverflowLogs suppressed)" else ""
+            suppressedOverflowLogs = 0
+            lastLoggedOverflowMs = now
+            log("$msg$extra")
+        } else {
+            suppressedOverflowLogs++
+        }
+    }
+
+    /**
+     * Prefers a hardware-accelerated low-latency decoder (e.g. Qualcomm `c2.qti.avc.decoder.low_latency`
+     * / `c2.qti.hevc.decoder.low_latency`) to minimize decode pipeline depth and frame jitter.
+     * Falls back cleanly to MediaCodec.createDecoderByType(mimeType).
+     */
+    private fun createPreferredDecoder(mimeType: String): MediaCodec {
+        val preferredName = findPreferredLowLatencyDecoderName(mimeType)
+        if (preferredName != null) {
+            try {
+                return MediaCodec.createByCodecName(preferredName)
+            } catch (e: Exception) {
+                log("Preferred low-latency decoder $preferredName unavailable (${e.message}); falling back")
+            }
+        }
+        return MediaCodec.createDecoderByType(mimeType)
+    }
+
+    companion object {
+        internal fun findPreferredLowLatencyDecoderName(mimeType: String): String? {
+            return try {
+                val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                val candidates = list.codecInfos.filter { info ->
+                    !info.isEncoder &&
+                        info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) } &&
+                        isHardwareCodec(info)
+                }
+                // 1) Explicit *.low_latency vendor decoder name (e.g. c2.qti.avc.decoder.low_latency)
+                candidates.firstOrNull { info ->
+                    val n = info.name.lowercase()
+                    n.contains("low_latency") || n.contains("low-latency") || n.contains("lowlatency")
+                }?.name
+                    // 2) Hardware decoder explicitly advertising FEATURE_LowLatency (API 30+)
+                    ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        candidates.firstOrNull { info ->
+                            try {
+                                info.getCapabilitiesForType(mimeType)
+                                    .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+                            } catch (_: Exception) {
+                                false
+                            }
+                        }?.name
+                    } else null
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun isHardwareCodec(info: MediaCodecInfo): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                info.isHardwareAccelerated
+            } else {
+                val n = info.name.lowercase()
+                !n.startsWith("omx.google.") && !n.startsWith("c2.android.") && !n.contains(".sw")
+            }
+        }
     }
 }

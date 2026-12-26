@@ -95,8 +95,8 @@ fun LovableLabel(
 @Composable
 fun LovableBadge(
     text: String,
-    dotColor: Color = LovableTheme.colors.future,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dotColor: Color = LovableTheme.colors.future
 ) {
     Surface(
         color = LovableTheme.colors.panel2,
@@ -131,9 +131,9 @@ fun LovableBadge(
 @Composable
 fun LovableStatusDot(
     live: Boolean,
+    modifier: Modifier = Modifier,
     warn: Boolean = false,
-    small: Boolean = false,
-    modifier: Modifier = Modifier
+    small: Boolean = false
 ) {
     val size = if (small) 6.dp else 8.dp
     val targetColor = when {
@@ -169,8 +169,8 @@ fun <T> LovableSegmentedControl(
     options: List<T>,
     selectedOption: T,
     onOptionSelected: (T) -> Unit,
-    labelProvider: (T) -> String = { it.toString() },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelProvider: (T) -> String = { it.toString() }
 ) {
     Surface(
         color = LovableTheme.colors.panel2,
@@ -261,8 +261,8 @@ fun LovableProgressBar(
     label: String,
     value: Int,
     unit: String,
-    max: Int = 100,
     modifier: Modifier = Modifier,
+    max: Int = 100,
     barColor: Color = LovableTheme.colors.primary
 ) {
     Column(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -358,98 +358,4 @@ fun LovableToggle(
             }
         }
     }
-}
-
-// ==========================================
-// Backwards Compatibility Wrappers for Visily
-// ==========================================
-
-@Composable
-fun StatusBadge(
-    text: String,
-    dotColor: Color,
-    containerColor: Color = Color.Transparent,
-    borderColor: Color = dotColor.copy(alpha = 0.4f),
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = containerColor,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = text,
-                color = dotColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-fun SectionHeader(
-    title: String,
-    subtitle: String? = null,
-    trailingText: String? = null,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title.uppercase(),
-            color = LovableTheme.colors.muted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
-        if (subtitle != null) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = subtitle,
-                color = LovableTheme.colors.muted.copy(alpha = 0.8f),
-                fontSize = 11.sp
-            )
-        }
-        if (trailingText != null) {
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = trailingText,
-                color = LovableTheme.colors.accent,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-fun VisilyCard(
-    modifier: Modifier = Modifier,
-    borderColor: Color = LovableTheme.colors.line,
-    backgroundColor: Color = LovableTheme.colors.panel,
-    content: @Composable () -> Unit
-) {
-    LovablePanel(
-        modifier = modifier,
-        borderColor = borderColor,
-        backgroundColor = backgroundColor,
-        content = content
-    )
 }

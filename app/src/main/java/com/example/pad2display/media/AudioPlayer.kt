@@ -132,6 +132,7 @@ class AudioPlayer(
     @Volatile
     private var isCodecConfigured = false
     private val lifecycleLock = Any()
+    private val codecLock = Any()
     private val mediaLock = Any()
 
     private val packetCount = AtomicLong(0L)
@@ -204,13 +205,15 @@ class AudioPlayer(
             } catch (_: Exception) {}
         }
 
-        synchronized(mediaLock) {
+        synchronized(codecLock) {
             try {
                 audioCodec?.stop()
                 audioCodec?.release()
             } catch (_: Exception) {}
             audioCodec = null
+        }
 
+        synchronized(mediaLock) {
             try {
                 audioTrack?.pause()
                 audioTrack?.flush()
@@ -302,44 +305,69 @@ class AudioPlayer(
         // Worker 2: AAC MediaCodec output polling worker
         outputJob = scope.launch {
             val bufferInfo = MediaCodec.BufferInfo()
+            var pcmScratch = ByteArray(8192)
             while (isActive) {
-                val codec = audioCodec
-                if (codec == null || !isCodecConfigured) {
+                var pcmBytesToWrite = 0
+                var newSampleRate = 0
+                var newChannels = 0
+                var formatChanged = false
+                var hasCodec = false
+
+                synchronized(codecLock) {
+                    val codec = audioCodec
+                    if (codec != null && isCodecConfigured) {
+                        hasCodec = true
+                        try {
+                            val outIndex = codec.dequeueOutputBuffer(bufferInfo, 5000)
+                            when {
+                                outIndex >= 0 -> {
+                                    try {
+                                        val outBuf = codec.getOutputBuffer(outIndex)
+                                        if (outBuf != null && bufferInfo.size > 0) {
+                                            if (pcmScratch.size < bufferInfo.size) {
+                                                pcmScratch = ByteArray(bufferInfo.size)
+                                            }
+                                            outBuf.position(bufferInfo.offset)
+                                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                            outBuf.get(pcmScratch, 0, bufferInfo.size)
+                                            pcmBytesToWrite = bufferInfo.size
+                                        }
+                                    } finally {
+                                        codec.releaseOutputBuffer(outIndex, false)
+                                    }
+                                }
+                                outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                    val newFormat = codec.outputFormat
+                                    newSampleRate = newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                                    newChannels = newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                                    formatChanged = true
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (isActive && isCodecConfigured && BuildConfig.DEBUG) {
+                                Log.w(TAG, "Audio output dequeue warning: ${e.message}")
+                            }
+                        }
+                    }
+                }
+
+                if (!hasCodec) {
                     delay(10)
                     continue
                 }
 
-                try {
-                    val outIndex = codec.dequeueOutputBuffer(bufferInfo, 10000)
-                    when {
-                        outIndex >= 0 -> {
-                            val outBuf = codec.getOutputBuffer(outIndex)
-                            if (outBuf != null && bufferInfo.size > 0) {
-                                outBuf.position(bufferInfo.offset)
-                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                if (pcmBytesToWrite > 0) {
+                    writePcmSafe(pcmScratch, pcmBytesToWrite)
+                }
 
-                                val currentTrack = audioTrack
-                                currentTrack?.write(outBuf, bufferInfo.size, AudioTrack.WRITE_BLOCKING)
-                            }
-                            codec.releaseOutputBuffer(outIndex, false)
-                        }
-                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val newFormat = codec.outputFormat
-                            val sampleRate = newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                            val channels = newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            log("AAC decoder output format changed: ${sampleRate}Hz, $channels ch")
-                            currentSampleRate = sampleRate
-                            currentChannelCount = channels
-                            _audioCodecInfo.value = "AAC ${sampleRate}Hz ${if (channels == 1) "Mono" else "Stereo"}"
-                            initAudioTrack(sampleRate, channels)
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (isActive && isCodecConfigured && BuildConfig.DEBUG) {
-                        Log.w(TAG, "Audio output dequeue warning: ${e.message}")
-                    }
+                if (formatChanged) {
+                    log("AAC decoder output format changed: ${newSampleRate}Hz, $newChannels ch")
+                    currentSampleRate = newSampleRate
+                    currentChannelCount = newChannels
+                    _audioCodecInfo.value = "AAC ${newSampleRate}Hz ${if (newChannels == 1) "Mono" else "Stereo"}"
+                    initAudioTrack(newSampleRate, newChannels)
                 }
             }
         }
@@ -378,21 +406,36 @@ class AudioPlayer(
     }
 
     private fun submitRawAacToCodec(data: ByteArray, offset: Int, length: Int, ptsUs: Long) {
-        val codec = audioCodec ?: return
-        if (!isCodecConfigured || length <= 0) return
+        if (length <= 0) return
 
-        try {
-            val inIndex = codec.dequeueInputBuffer(10000)
-            if (inIndex >= 0) {
-                val inBuf = codec.getInputBuffer(inIndex)
-                if (inBuf != null) {
-                    inBuf.clear()
-                    val toCopy = length.coerceAtMost(inBuf.capacity())
-                    inBuf.put(data, offset, toCopy)
-                    codec.queueInputBuffer(inIndex, 0, toCopy, ptsUs, 0)
+        synchronized(codecLock) {
+            val codec = audioCodec ?: return
+            if (!isCodecConfigured) return
+            try {
+                val inIndex = codec.dequeueInputBuffer(5000)
+                if (inIndex >= 0) {
+                    val inBuf = codec.getInputBuffer(inIndex)
+                    if (inBuf != null) {
+                        inBuf.clear()
+                        val toCopy = length.coerceAtMost(inBuf.capacity())
+                        inBuf.put(data, offset, toCopy)
+                        codec.queueInputBuffer(inIndex, 0, toCopy, ptsUs, 0)
+                    }
                 }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun writePcmSafe(data: ByteArray, length: Int) {
+        val track = audioTrack ?: return
+        if (length <= 0) return
+        try {
+            if (track.state == AudioTrack.STATE_INITIALIZED) {
+                track.write(data, 0, length, AudioTrack.WRITE_BLOCKING)
             }
-        } catch (_: Exception) {}
+        } catch (_: IllegalStateException) {
+            // AudioTrack was stopped or released concurrently during sample-rate switch or shutdown
+        }
     }
 
     private fun processLpcmFrame(unit: AudioAccessUnit) {
@@ -412,7 +455,7 @@ class AudioPlayer(
             initAudioTrack(sampleRate, 2)
         }
 
-        val track = audioTrack ?: return
+        if (audioTrack == null) return
         val pcmLen = ((unit.length - payloadOffset) / 2) * 2
         if (pcmLen <= 0) return
         if (lpcmSwapBuffer.size < pcmLen) {
@@ -426,11 +469,11 @@ class AudioPlayer(
             leData[outIdx + 1] = unit.data[srcIdx]
             outIdx += 2
         }
-        track.write(leData, 0, pcmLen, AudioTrack.WRITE_BLOCKING)
+        writePcmSafe(leData, pcmLen)
     }
 
     private fun initAacCodec(sampleRate: Int, channelCount: Int) {
-        synchronized(mediaLock) {
+        synchronized(codecLock) {
             isCodecConfigured = false
             try {
                 audioCodec?.stop()
@@ -464,21 +507,13 @@ class AudioPlayer(
     }
 
     private fun initAudioTrack(sampleRate: Int, channelCount: Int) {
+        val oldTrack: AudioTrack?
         synchronized(mediaLock) {
             if (audioTrack != null && activeTrackSampleRate == sampleRate && activeTrackChannelCount == channelCount) {
                 return
             }
-            try {
-                audioTrack?.pause()
-                audioTrack?.flush()
-                audioTrack?.stop()
-                audioTrack?.release()
-            } catch (_: Exception) {}
-            audioTrack = null
-            activeTrackSampleRate = 0
-            activeTrackChannelCount = 0
 
-            try {
+            val newTrack = try {
                 val channelMask = if (channelCount == 1) {
                     AudioFormat.CHANNEL_OUT_MONO
                 } else {
@@ -511,13 +546,27 @@ class AudioPlayer(
                 track.setVolume(initialVol)
                 track.play()
 
-                audioTrack = track
-                activeTrackSampleRate = sampleRate
-                activeTrackChannelCount = channelCount
                 log("Low-latency AudioTrack initialized (buffer: $bufferSize B, sampleRate: $sampleRate Hz, channels: $channelCount)")
+                track
             } catch (e: Exception) {
                 log("Error initializing AudioTrack: ${e.message}")
+                return
             }
+
+            // Assign the new AudioTrack before retiring the old one so outputJob never writes to a half-released reference
+            oldTrack = audioTrack
+            audioTrack = newTrack
+            activeTrackSampleRate = sampleRate
+            activeTrackChannelCount = channelCount
+        }
+
+        if (oldTrack != null) {
+            try {
+                oldTrack.pause()
+                oldTrack.flush()
+                oldTrack.stop()
+                oldTrack.release()
+            } catch (_: Exception) {}
         }
     }
 }

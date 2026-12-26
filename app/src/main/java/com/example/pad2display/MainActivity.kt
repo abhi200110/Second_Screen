@@ -24,6 +24,7 @@ import com.example.pad2display.service.MirrorConnectionMode
 import com.example.pad2display.service.SecondScreenService
 import com.example.pad2display.ui.MainAppScaffold
 import com.example.pad2display.ui.SecondScreenTheme
+import com.example.pad2display.ui.ThemeState
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeState.init(this)
         p2pController = P2pDiagnosticsController(this)
         if (BuildConfig.DEBUG) {
             Log.i(logTag, "SecondScreen modern UI activity started.")

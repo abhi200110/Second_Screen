@@ -64,21 +64,18 @@ fun SessionScreen(
     resolutionPreference: ResolutionPreference,
     scaleMode: DisplayScaleMode,
     isTouchEnabled: Boolean,
-    isAudioEnabled: Boolean,
+    onOpenFullscreen: () -> Unit,
+    onDisconnect: () -> Unit,
+    onNavigateTab: (NavTab) -> Unit,
+    modifier: Modifier = Modifier,
     isAudioMuted: Boolean = false,
     audioCodecInfo: String = "Inactive",
-    audioVolume: Float = 1.0f,
     onToggleAudioMute: (Boolean) -> Unit = {},
-    onSetAudioVolume: (Float) -> Unit = {},
     streamFps: Int = 60,
     keepScreenAwake: Boolean = true,
     onToggleKeepScreenAwake: (Boolean) -> Unit = {},
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
-    onToggleTouch: () -> Unit = {},
-    onOpenFullscreen: () -> Unit,
-    onDisconnect: () -> Unit,
-    onNavigateTab: (NavTab) -> Unit,
-    modifier: Modifier = Modifier
+    onToggleTouch: () -> Unit = {}
 ) {
     val isStreaming = connectionState == ConnectionState.STREAMING
     val sourceHost = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Windows PC"
@@ -329,8 +326,12 @@ fun SessionScreen(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts",
-                            color = LovableTheme.colors.muted,
+                            text = if (rtpStats.packetsLost > 0) {
+                                "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts · ${rtpStats.packetsLost} lost"
+                            } else {
+                                "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts"
+                            },
+                            color = if (rtpStats.packetsLost > 0) LovableTheme.colors.warn else LovableTheme.colors.muted,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
                         )
