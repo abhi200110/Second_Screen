@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "MiceServer"
@@ -65,6 +66,7 @@ class MiceServer(
     private var serverSocket: ServerSocket? = null
     private var serverJob: Job? = null
     private val activeClients = AtomicInteger(0)
+    private val connectedSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     private val _serverState = MutableStateFlow(MiceServerState(boundPort = port))
     val serverState: StateFlow<MiceServerState> = _serverState.asStateFlow()
@@ -95,12 +97,14 @@ class MiceServer(
                     } catch (e: Exception) {
                         break
                     }
-                    if (activeClients.get() >= 8) {
+                    if (connectedSockets.size >= 8) {
                         log("Rejected MS-MICE connection from ${clientSocket.inetAddress?.hostAddress}: max concurrent clients reached")
                         try { clientSocket.close() } catch (_: Exception) {}
                         continue
                     }
-                    val count = activeClients.incrementAndGet()
+                    connectedSockets.add(clientSocket)
+                    val count = connectedSockets.size
+                    activeClients.set(count)
                     log("Accepted MS-MICE TCP connection from ${clientSocket.remoteSocketAddress}")
                     _serverState.value = _serverState.value.copy(
                         connectedClientCount = count,
@@ -137,6 +141,16 @@ class MiceServer(
         try {
             ss?.close()
         } catch (_: Exception) {}
+        val iterator = connectedSockets.iterator()
+        while (iterator.hasNext()) {
+            val client = iterator.next()
+            iterator.remove()
+            try {
+                client.close()
+            } catch (_: Exception) {}
+        }
+        connectedSockets.clear()
+        activeClients.set(0)
         serverJob?.cancel()
         serverJob = null
         _serverState.value = _serverState.value.copy(
@@ -253,10 +267,12 @@ class MiceServer(
                 log("MICE client exception ($clientIp): ${e.message}")
             }
         } finally {
+            connectedSockets.remove(socket)
             try {
                 socket.close()
             } catch (_: Exception) {}
-            val remaining = activeClients.decrementAndGet().coerceAtLeast(0)
+            val remaining = connectedSockets.size.coerceAtLeast(0)
+            activeClients.set(remaining)
             _serverState.value = _serverState.value.copy(
                 connectedClientCount = remaining
             )

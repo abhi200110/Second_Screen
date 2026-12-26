@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -104,16 +105,18 @@ class UibcManager(
     val state: StateFlow<UibcState> = _state.asStateFlow()
 
     private fun updateState() {
-        _state.value = _state.value.copy(
-            isNegotiated = _isUibcNegotiated.value,
-            isConnected = _isUibcConnected.value,
-            isTouchEnabled = _isTouchEnabled.value,
-            isSmartDoubleClickEnabled = _isSmartDoubleClickEnabled.value,
-            isDoubleTapStabilizerEnabled = _isDoubleTapStabilizerEnabled.value,
-            isLongPressRightClickEnabled = _isLongPressRightClickEnabled.value,
-            packetsSent = _packetsSent.value,
-            lastEvent = _lastEventInfo.value
-        )
+        _state.update {
+            it.copy(
+                isNegotiated = _isUibcNegotiated.value,
+                isConnected = _isUibcConnected.value,
+                isTouchEnabled = _isTouchEnabled.value,
+                isSmartDoubleClickEnabled = _isSmartDoubleClickEnabled.value,
+                isDoubleTapStabilizerEnabled = _isDoubleTapStabilizerEnabled.value,
+                isLongPressRightClickEnabled = _isLongPressRightClickEnabled.value,
+                packetsSent = _packetsSent.value,
+                lastEvent = _lastEventInfo.value
+            )
+        }
     }
 
     private val packetCounter = AtomicLong(0)
@@ -271,6 +274,7 @@ class UibcManager(
                             }
                             connectedSocket = s
                             outStream = stream
+                            while (eventChannel.tryReceive().isSuccess) {}
                             _isUibcConnected.value = true
                             updateState()
                         }
@@ -385,6 +389,34 @@ class UibcManager(
         if (!_isTouchEnabled.value || !_isUibcConnected.value) return
 
         try {
+            if (!useHidcInput) {
+                if (useGenericInput) {
+                    val genericType = when {
+                        isDown -> GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN
+                        !inRange -> GenericInputType.LEFT_MOUSE_UP_TOUCH_UP
+                        else -> return // Skip hover in Generic-only mode to avoid phantom clicks
+                    }
+                    val genericPacket = UibcProtocol.buildGenericTouchEvent(
+                        type = genericType,
+                        pointers = listOf(pointer)
+                    )
+                    if (eventChannel.trySend(genericPacket).isSuccess) {
+                        val mode = if (isDown) "DOWN" else "UP"
+                        val info = "Stylus $mode (${pointer.x}, ${pointer.y})"
+                        _lastEventInfo.value = info
+                        _state.update {
+                            it.copy(
+                                isStylusActive = true,
+                                lastStylusPressure = if (isDown) pointer.pressure else 0.0f,
+                                lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
+                                lastEvent = info
+                            )
+                        }
+                    }
+                }
+                return
+            }
+
             val penPacket = UibcProtocol.buildHidcPenReportPacket(
                 isDown = isDown,
                 inRange = inRange,
@@ -402,13 +434,16 @@ class UibcManager(
             if (success) {
                 val mode = if (isDown) "DOWN" else if (inRange) "HOVER" else "UP"
                 val pressPct = (pointer.pressure * 100).toInt()
-                _lastEventInfo.value = "Stylus $mode (${pointer.x}, ${pointer.y}) P:$pressPct% T:(${pointer.tiltXDeg.toInt()}°,${pointer.tiltYDeg.toInt()}°)"
-                _state.value = _state.value.copy(
-                    isStylusActive = true,
-                    lastStylusPressure = if (isDown) pointer.pressure else 0.0f,
-                    lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
-                    lastEvent = _lastEventInfo.value
-                )
+                val info = "Stylus $mode (${pointer.x}, ${pointer.y}) P:$pressPct% T:(${pointer.tiltXDeg.toInt()}°,${pointer.tiltYDeg.toInt()}°)"
+                _lastEventInfo.value = info
+                _state.update {
+                    it.copy(
+                        isStylusActive = true,
+                        lastStylusPressure = if (isDown) pointer.pressure else 0.0f,
+                        lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
+                        lastEvent = info
+                    )
+                }
             }
         } catch (e: Exception) {
             if (BuildConfig.DEBUG) {
@@ -539,18 +574,23 @@ class UibcManager(
      */
     fun sendKeyEvent(keyCode: Int, isDown: Boolean) {
         if (!_isTouchEnabled.value || !_isUibcConnected.value) return
+        if (!useHidcInput && !useGenericInput) return
         try {
-            // 1. HIDC Keyboard Report (USB HID Usage Table: 0x65 for Application/Context Menu)
-            val usbKeyCode = if (keyCode == 0x5D) 0x65 else keyCode
-            val hidcKeyPacket = UibcProtocol.buildHidcKeyboardReportPacket(
-                modifiers = 0,
-                keyCode = if (isDown) usbKeyCode else 0x00
-            )
-            eventChannel.trySend(hidcKeyPacket)
+            if (useHidcInput) {
+                // 1. HIDC Keyboard Report (USB HID Usage Table: 0x65 for Application/Context Menu)
+                val usbKeyCode = if (keyCode == 0x5D) 0x65 else keyCode
+                val hidcKeyPacket = UibcProtocol.buildHidcKeyboardReportPacket(
+                    modifiers = 0,
+                    keyCode = if (isDown) usbKeyCode else 0x00
+                )
+                eventChannel.trySend(hidcKeyPacket)
+            }
 
-            // 2. Generic Keyboard Report
-            val packet = UibcProtocol.buildGenericKeyEvent(isDown = isDown, keyCode1 = keyCode)
-            eventChannel.trySend(packet)
+            if (useGenericInput) {
+                // 2. Generic Keyboard Report
+                val packet = UibcProtocol.buildGenericKeyEvent(isDown = isDown, keyCode1 = keyCode)
+                eventChannel.trySend(packet)
+            }
 
             val action = if (isDown) "KEY_DOWN" else "KEY_UP"
             _lastEventInfo.value = "$action 0x${keyCode.toString(16).uppercase()}"

@@ -1,5 +1,6 @@
 package com.example.pad2display.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
 import android.view.MotionEvent
@@ -90,6 +91,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 fun FullscreenPlayerScreen(
     videoFormat: VideoFormatInfo?,
@@ -191,6 +193,20 @@ fun FullscreenPlayerScreen(
                             return true
                         }
                     }.apply {
+                        // UIBC Gesture & Precision Click State
+                        var downTime = 0L
+                        var downX = 0f
+                        var downY = 0f
+                        var isDragging = false
+                        var longPressTriggered = false
+                        var lastTapTime = 0L
+                        var lastTapNx = 0
+                        var lastTapNy = 0
+                        var longPressJob: kotlinx.coroutines.Job? = null
+                        var lastVideoW = 0
+                        var lastVideoH = 0
+                        var lastVideoMgr: UibcManager? = null
+
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
                                 currentAttachSurface(holder.surface)
@@ -203,27 +219,20 @@ fun FullscreenPlayerScreen(
                             }
 
                             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                longPressJob?.cancel()
+                                longPressJob = null
                                 currentDetachSurface()
                             }
                         })
 
-                        // UIBC Gesture & Precision Click State
-                        var downTime = 0L
-                        var downX = 0f
-                        var downY = 0f
-                        var isDragging = false
-                        var longPressTriggered = false
-                        var lastTapTime = 0L
-                        var lastTapNx = 0
-                        var lastTapNy = 0
-                        var longPressJob: kotlinx.coroutines.Job? = null
-
                         // UIBC Touch & Stylus event listener
                         setOnTouchListener { view, event ->
-                            // 3-finger tap toggles controls overlay
+                            // 3-finger tap toggles controls overlay once per gesture
                             if (event.pointerCount >= 3) {
-                                if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN ||
-                                    event.actionMasked == MotionEvent.ACTION_DOWN) {
+                                longPressJob?.cancel()
+                                longPressJob = null
+                                if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN &&
+                                    event.pointerCount == 3) {
                                     showControls = !showControls
                                 }
                                 return@setOnTouchListener true
@@ -231,6 +240,8 @@ fun FullscreenPlayerScreen(
 
                             val mgr = currentUibcManager
                             if (!currentIsTouchEnabled || mgr == null || !mgr.isUibcConnected.value) {
+                                longPressJob?.cancel()
+                                longPressJob = null
                                 if (event.action == MotionEvent.ACTION_UP) {
                                     view.performClick()
                                     showControls = !showControls
@@ -244,7 +255,12 @@ fun FullscreenPlayerScreen(
                             val videoH = activeFmt?.height ?: activeRes.nominalHeight
                             val activeScale = currentScaleMode
                             val activeUibc = currentUibcState
-                            mgr.setVideoDimensions(videoW, videoH)
+                            if (mgr !== lastVideoMgr || videoW != lastVideoW || videoH != lastVideoH) {
+                                mgr.setVideoDimensions(videoW, videoH)
+                                lastVideoMgr = mgr
+                                lastVideoW = videoW
+                                lastVideoH = videoH
+                            }
 
                             val pointerCount = event.pointerCount.coerceIn(1, 10)
                             val pointers = (0 until pointerCount).map { i ->
@@ -302,8 +318,8 @@ fun FullscreenPlayerScreen(
                                         longPressJob?.cancel()
                                         if (activeUibc.isLongPressRightClickEnabled) {
                                             longPressJob = coroutineScope.launch {
-                                                kotlinx.coroutines.delay(550)
-                                                if (!isDragging && !longPressTriggered) {
+                                                delay(550)
+                                                if (!isDragging && !longPressTriggered && currentIsTouchEnabled && mgr.isUibcConnected.value) {
                                                     longPressTriggered = true
                                                     try {
                                                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -376,7 +392,11 @@ fun FullscreenPlayerScreen(
 
                                 MotionEvent.ACTION_CANCEL -> {
                                     longPressJob?.cancel()
-                                    if (longPressTriggered) {
+                                    longPressJob = null
+                                    if (primary.isStylus) {
+                                        mgr.sendStylusEvent(primary, isDown = false, inRange = false)
+                                        isDragging = false
+                                    } else if (longPressTriggered) {
                                         longPressTriggered = false
                                         isDragging = false
                                     } else if (isDragging) {
@@ -398,7 +418,12 @@ fun FullscreenPlayerScreen(
                                     val activeRes = currentSelectedResolution
                                     val videoW = activeFmt?.width ?: activeRes.nominalWidth
                                     val videoH = activeFmt?.height ?: activeRes.nominalHeight
-                                    mgr.setVideoDimensions(videoW, videoH)
+                                    if (mgr !== lastVideoMgr || videoW != lastVideoW || videoH != lastVideoH) {
+                                        mgr.setVideoDimensions(videoW, videoH)
+                                        lastVideoMgr = mgr
+                                        lastVideoW = videoW
+                                        lastVideoH = videoH
+                                    }
                                     val (nx, ny) = UibcCoordinateTransformer.transform(
                                         touchX = event.x,
                                         touchY = event.y,
@@ -455,7 +480,7 @@ fun FullscreenPlayerScreen(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(VisilySuccess)
+                            .background(LovableDarkColors.accent)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     val resText = videoFormat?.let { "${it.width}×${it.height}" } ?: selectedResolution.title
@@ -486,8 +511,8 @@ fun FullscreenPlayerScreen(
                 modifier = Modifier
                     .padding(top = 16.dp, start = 16.dp, end = 16.dp),
                 shape = RoundedCornerShape(14.dp),
-                color = VisilySurface.copy(alpha = 0.92f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, VisilyCardBorder)
+                color = LovableDarkColors.panel.copy(alpha = 0.92f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LovableDarkColors.line)
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -515,8 +540,8 @@ fun FullscreenPlayerScreen(
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = VisilyCardBg,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, VisilyCardBorder),
+                            color = LovableDarkColors.panel2,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, LovableDarkColors.line),
                             modifier = Modifier.clickable {
                                 val nextMode = when (scaleMode) {
                                     DisplayScaleMode.FIT -> DisplayScaleMode.FILL_CROP
@@ -537,7 +562,7 @@ fun FullscreenPlayerScreen(
                                         DisplayScaleMode.STRETCH -> Icons.Default.AspectRatio
                                     },
                                     contentDescription = null,
-                                    tint = VisilyPrimaryLight,
+                                    tint = LovableDarkColors.primaryLight,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -554,10 +579,10 @@ fun FullscreenPlayerScreen(
                     // Audio Mute/Unmute Quick Toggle
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (!isAudioMuted) VisilySuccess.copy(alpha = 0.2f) else VisilyCardBg,
+                        color = if (!isAudioMuted) LovableDarkColors.accent.copy(alpha = 0.2f) else LovableDarkColors.panel2,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (!isAudioMuted) VisilySuccess.copy(alpha = 0.5f) else VisilyCardBorder
+                            if (!isAudioMuted) LovableDarkColors.accent.copy(alpha = 0.5f) else LovableDarkColors.line
                         ),
                         modifier = Modifier.clickable { onToggleAudioMute() }
                     ) {
@@ -568,13 +593,13 @@ fun FullscreenPlayerScreen(
                             Icon(
                                 imageVector = if (!isAudioMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                 contentDescription = null,
-                                tint = if (!isAudioMuted) VisilySuccess else VisilyTextMuted,
+                                tint = if (!isAudioMuted) LovableDarkColors.accent else LovableDarkColors.muted,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (!isAudioMuted) "Audio On" else "Muted",
-                                color = if (!isAudioMuted) Color.White else VisilyTextSecondary,
+                                color = if (!isAudioMuted) Color.White else LovableDarkColors.muted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -590,10 +615,10 @@ fun FullscreenPlayerScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (touchActive) VisilySuccess.copy(alpha = 0.2f) else VisilyCardBg,
+                        color = if (touchActive) LovableDarkColors.accent.copy(alpha = 0.2f) else LovableDarkColors.panel2,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (touchActive) VisilySuccess.copy(alpha = 0.5f) else VisilyCardBorder
+                            if (touchActive) LovableDarkColors.accent.copy(alpha = 0.5f) else LovableDarkColors.line
                         ),
                         modifier = Modifier.clickable { onToggleTouch() }
                     ) {
@@ -604,13 +629,13 @@ fun FullscreenPlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.TouchApp,
                                 contentDescription = null,
-                                tint = if (touchActive) VisilySuccess else VisilyTextMuted,
+                                tint = if (touchActive) LovableDarkColors.accent else LovableDarkColors.muted,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = touchButtonText,
-                                color = if (touchActive) Color.White else VisilyTextSecondary,
+                                color = if (touchActive) Color.White else LovableDarkColors.muted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -620,10 +645,10 @@ fun FullscreenPlayerScreen(
                     // Smart Double-Click (Tap to Open Apps) Quick Toggle
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (uibcState.isSmartDoubleClickEnabled) VisilyPrimary.copy(alpha = 0.25f) else VisilyCardBg,
+                        color = if (uibcState.isSmartDoubleClickEnabled) LovableDarkColors.primary.copy(alpha = 0.25f) else LovableDarkColors.panel2,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (uibcState.isSmartDoubleClickEnabled) VisilyPrimaryLight.copy(alpha = 0.6f) else VisilyCardBorder
+                            if (uibcState.isSmartDoubleClickEnabled) LovableDarkColors.primaryLight.copy(alpha = 0.6f) else LovableDarkColors.line
                         ),
                         modifier = Modifier.clickable {
                             uibcManager?.setSmartDoubleClick(!uibcState.isSmartDoubleClickEnabled)
@@ -636,13 +661,13 @@ fun FullscreenPlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = null,
-                                tint = if (uibcState.isSmartDoubleClickEnabled) VisilyPrimaryLight else VisilyTextMuted,
+                                tint = if (uibcState.isSmartDoubleClickEnabled) LovableDarkColors.primaryLight else LovableDarkColors.muted,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (uibcState.isSmartDoubleClickEnabled) "Tap: Open Apps ⚡" else "Tap: 1x Click 🖱️",
-                                color = if (uibcState.isSmartDoubleClickEnabled) Color.White else VisilyTextSecondary,
+                                color = if (uibcState.isSmartDoubleClickEnabled) Color.White else LovableDarkColors.muted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -666,8 +691,8 @@ fun FullscreenPlayerScreen(
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = VisilyCardBg,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, VisilyCardBorder),
+                            color = LovableDarkColors.panel2,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, LovableDarkColors.line),
                             modifier = Modifier.clickable { showResMenu = true }
                         ) {
                             Text(
@@ -698,8 +723,8 @@ fun FullscreenPlayerScreen(
                     // Disconnect Button
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = VisilyDanger.copy(alpha = 0.2f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, VisilyDanger.copy(alpha = 0.5f)),
+                        color = LovableDarkColors.danger.copy(alpha = 0.2f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LovableDarkColors.danger.copy(alpha = 0.5f)),
                         modifier = Modifier.clickable { onDisconnect() }
                     ) {
                         Row(
@@ -709,13 +734,13 @@ fun FullscreenPlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.LinkOff,
                                 contentDescription = null,
-                                tint = VisilyDanger,
+                                tint = LovableDarkColors.danger,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "End",
-                                color = VisilyDanger,
+                                color = LovableDarkColors.danger,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -733,10 +758,10 @@ fun FullscreenPlayerScreen(
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (latencyProfile == LatencyProfile.ULTRA_LOW_LATENCY) VisilyPrimary.copy(alpha = 0.25f) else VisilyCardBg,
+                            color = if (latencyProfile == LatencyProfile.ULTRA_LOW_LATENCY) LovableDarkColors.primary.copy(alpha = 0.25f) else LovableDarkColors.panel2,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (latencyProfile == LatencyProfile.ULTRA_LOW_LATENCY) VisilyPrimaryLight.copy(alpha = 0.6f) else VisilyCardBorder
+                                if (latencyProfile == LatencyProfile.ULTRA_LOW_LATENCY) LovableDarkColors.primaryLight.copy(alpha = 0.6f) else LovableDarkColors.line
                             ),
                             modifier = Modifier.clickable { showLatencyMenu = true }
                         ) {
@@ -747,7 +772,7 @@ fun FullscreenPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Default.Speed,
                                     contentDescription = null,
-                                    tint = VisilyPrimaryLight,
+                                    tint = LovableDarkColors.primaryLight,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -769,7 +794,7 @@ fun FullscreenPlayerScreen(
                                     text = {
                                         Column {
                                             Text(profile.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(profile.description, fontSize = 11.sp, color = VisilyTextMuted)
+                                            Text(profile.description, fontSize = 11.sp, color = LovableDarkColors.muted)
                                         }
                                     },
                                     onClick = {
@@ -781,7 +806,7 @@ fun FullscreenPlayerScreen(
                             Text(
                                 text = "Queue applies live • Bitrate applies on reconnect",
                                 fontSize = 10.sp,
-                                color = VisilyTextMuted,
+                                color = LovableDarkColors.muted,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -791,10 +816,10 @@ fun FullscreenPlayerScreen(
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (rotationLock != DisplayRotationLock.AUTO) VisilyPrimary.copy(alpha = 0.25f) else VisilyCardBg,
+                            color = if (rotationLock != DisplayRotationLock.AUTO) LovableDarkColors.primary.copy(alpha = 0.25f) else LovableDarkColors.panel2,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (rotationLock != DisplayRotationLock.AUTO) VisilyPrimaryLight.copy(alpha = 0.6f) else VisilyCardBorder
+                                if (rotationLock != DisplayRotationLock.AUTO) LovableDarkColors.primaryLight.copy(alpha = 0.6f) else LovableDarkColors.line
                             ),
                             modifier = Modifier.clickable { showRotationMenu = true }
                         ) {
@@ -805,7 +830,7 @@ fun FullscreenPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Default.ScreenRotation,
                                     contentDescription = null,
-                                    tint = VisilyPrimaryLight,
+                                    tint = LovableDarkColors.primaryLight,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -837,8 +862,8 @@ fun FullscreenPlayerScreen(
                     // Brightness Slider + Auto Reset
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = VisilyCardBg,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, VisilyCardBorder)
+                        color = LovableDarkColors.panel2,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LovableDarkColors.line)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
@@ -847,7 +872,7 @@ fun FullscreenPlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.Brightness6,
                                 contentDescription = "Brightness",
-                                tint = VisilyPrimaryLight,
+                                tint = LovableDarkColors.primaryLight,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -863,8 +888,8 @@ fun FullscreenPlayerScreen(
                                 valueRange = 0.05f..1.0f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
-                                    activeTrackColor = VisilyPrimaryLight,
-                                    inactiveTrackColor = VisilyCardBorder
+                                    activeTrackColor = LovableDarkColors.primaryLight,
+                                    inactiveTrackColor = LovableDarkColors.line
                                 ),
                                 modifier = Modifier
                                     .width(140.dp)
@@ -874,7 +899,7 @@ fun FullscreenPlayerScreen(
                             val pctText = brightness?.let { "${(it * 100).toInt()}%" } ?: "Auto"
                             Text(
                                 text = pctText,
-                                color = if (brightness != null) Color.White else VisilyTextSecondary,
+                                color = if (brightness != null) Color.White else LovableDarkColors.muted,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier

@@ -1,5 +1,7 @@
 package com.example.pad2display.ui
 
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +62,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -85,17 +88,28 @@ fun HomeScreen(
     sourceHostName: String,
     streamFps: Int,
     streamResolution: String,
-    isDiscoverable: Boolean = true,
-    isDiscoveryActive: Boolean = true,
-    isWfdBeaconActive: Boolean = false,
     onSelectMode: (MirrorConnectionMode) -> Unit,
-    onToggleDiscoverable: (Boolean) -> Unit = {},
     onNavigateTab: (NavTab) -> Unit,
     onOpenFullscreen: () -> Unit,
     onDisconnect: () -> Unit,
     onRestartDiscovery: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isDiscoverable: Boolean = true,
+    isDiscoveryActive: Boolean = true,
+    isWfdBeaconActive: Boolean = false,
+    onToggleDiscoverable: (Boolean) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val deviceName = remember(context) {
+        val configured = try {
+            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        } catch (_: Exception) {
+            null
+        }
+        configured?.takeIf { it.isNotBlank() }
+            ?: Build.MODEL?.takeIf { it.isNotBlank() }
+            ?: "SecondScreen"
+    }
     var showGuideDialog by remember { mutableStateOf(false) }
     var justRefreshed by remember { mutableStateOf(false) }
 
@@ -346,7 +360,7 @@ fun HomeScreen(
                     }
 
                     Text(
-                        text = "OnePlus Pad 2 · Ready to receive",
+                        text = "$deviceName · Ready to receive",
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -393,7 +407,7 @@ fun HomeScreen(
                                 LovableStatusDot(live = isStreaming, small = true)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isStreaming) sourceHostName else "OnePlus Pad 2",
+                                    text = if (isStreaming) sourceHostName else deviceName,
                                     color = LovableTheme.colors.foreground,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -734,7 +748,7 @@ fun HomeScreen(
                     )
                     ConnectionStepPill(
                         stepNumber = "2",
-                        title = "Select OnePlus Pad 2",
+                        title = "Select $deviceName",
                         description = "Click this tablet in the wireless display list",
                         modifier = Modifier.weight(1f)
                     )
@@ -838,7 +852,7 @@ fun HomeScreen(
                         color = LovableTheme.colors.foreground
                     )
                     Text(
-                        text = "2. Select 'OnePlus Pad 2' from the wireless display list.",
+                        text = "2. Select '$deviceName' from the wireless display list.",
                         fontSize = 13.sp,
                         color = LovableTheme.colors.foreground
                     )

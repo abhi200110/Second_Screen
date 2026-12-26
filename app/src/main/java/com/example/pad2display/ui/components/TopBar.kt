@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,9 +46,9 @@ fun SecondScreenTopBar(
     connectionState: ConnectionState,
     currentTab: NavTab,
     onTabSelected: (NavTab) -> Unit,
+    modifier: Modifier = Modifier,
     showTabletNav: Boolean = true,
-    showDiagnosticsTab: Boolean = true,
-    modifier: Modifier = Modifier
+    showDiagnosticsTab: Boolean = true
 ) {
     val isStreaming = connectionState == ConnectionState.STREAMING
     val isConnecting = connectionState == ConnectionState.CONNECTING || connectionState == ConnectionState.NEGOTIATING
@@ -202,8 +203,9 @@ fun SecondScreenTopBar(
             }
 
             // Day / Night Theme Toggle Button
+            val context = LocalContext.current
             IconButton(
-                onClick = { ThemeState.toggleTheme() },
+                onClick = { ThemeState.toggleTheme(context) },
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(8.dp))

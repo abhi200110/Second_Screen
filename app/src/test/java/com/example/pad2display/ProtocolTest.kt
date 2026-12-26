@@ -817,11 +817,18 @@ class ProtocolTest {
     fun testReleaseLogSanitizationRedactsSensitiveTokens() {
         val raw = "Connected Source='DESKTOP-MYPC' at 192.168.1.45:7236 / fe80::1a2b:3c4d%wlan0 ID=550e8400-e29b-41d4-a716-446655440000 Session ID: '1707142695'\nLine2"
         val sanitized = com.example.pad2display.service.SecondScreenService.sanitizeLogMessage(raw, isDebug = false)
+        assertFalse(sanitized.contains("DESKTOP-MYPC"))
         assertFalse(sanitized.contains("192.168.1.45"))
         assertFalse(sanitized.contains("fe80::1a2b:3c4d"))
         assertFalse(sanitized.contains("550e8400"))
         assertFalse(sanitized.contains("1707142695"))
         assertFalse(sanitized.contains("Line2"))
+
+        val unquoted = "SOURCE_READY from MY-LAPTOP (192.168.1.2:7236)"
+        val sanitizedUnquoted = com.example.pad2display.service.SecondScreenService.sanitizeLogMessage(unquoted, isDebug = false)
+        assertFalse(sanitizedUnquoted.contains("MY-LAPTOP"))
+        assertFalse(sanitizedUnquoted.contains("192.168.1.2"))
+        assertTrue(sanitizedUnquoted.contains("SOURCE_READY from <redacted>"))
     }
 
     @Test
@@ -1056,6 +1063,169 @@ class ProtocolTest {
             assertEquals(1, decoder.queuedFrameCountForTest)
         } finally {
             decoder.release()
+        }
+    }
+
+    @Test
+    fun testRtspClearsStaleExpectedPeerIpAllowsNewPeer() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        try {
+            server.expectedPeerIp = "10.250.250.1"
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            // Loopback peer is rejected while pinned to another IP
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 1500
+                sock.getOutputStream().write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                sock.getOutputStream().flush()
+                val n = try {
+                    sock.getInputStream().read(ByteArray(256))
+                } catch (_: Exception) {
+                    -1
+                }
+                assertEquals("Connection from non-pinned IP must be closed immediately", -1, n)
+            }
+
+            // Clearing expectedPeerIp allows loopback peer to connect cleanly
+            server.expectedPeerIp = null
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                sock.getOutputStream().write("OPTIONS * RTSP/1.0\r\nCSeq: 2\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                sock.getOutputStream().flush()
+                val line = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readLine()
+                assertTrue("Peer must be accepted after expectedPeerIp is cleared, got '$line'", line?.contains("200 OK") == true)
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testNetworkMonitorLikelyP2pDestination() {
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("192.168.49.1"))
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("192.168.137.1"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("192.168.0.10"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("10.0.0.5"))
+    }
+
+    @Test
+    fun testMiceServerStopImmediatelyClosesIdleClientSocket() {
+        val port = ServerSocket(0).use { it.localPort }
+        val miceServer = MiceServer(port = port, onSourceReady = { _, _, _ -> })
+        try {
+            miceServer.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!miceServer.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("MiceServer must be running", miceServer.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { client ->
+                client.soTimeout = 1000
+                val connDeadline = System.currentTimeMillis() + 2000
+                while (miceServer.serverState.value.connectedClientCount == 0 && System.currentTimeMillis() < connDeadline) {
+                    Thread.sleep(15)
+                }
+                assertEquals(1, miceServer.serverState.value.connectedClientCount)
+
+                val stopStart = System.currentTimeMillis()
+                miceServer.stop()
+
+                val readResult = try {
+                    client.getInputStream().read()
+                } catch (_: java.net.SocketException) {
+                    -1
+                }
+                val elapsedMs = System.currentTimeMillis() - stopStart
+                assertEquals("Idle client socket must reach EOF/reset when MiceServer.stop() runs", -1, readResult)
+                assertTrue("MiceServer.stop() must close idle client immediately (<500ms), took ${elapsedMs}ms", elapsedMs < 500)
+            }
+        } finally {
+            miceServer.release()
+        }
+    }
+
+    @Test
+    fun testRtspUibcDoesNotNegotiateWhenAllCategoriesCleared() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        var negotiated = false
+        val disabledLatch = CountDownLatch(1)
+        server.onUibcNegotiated = { _, _ -> negotiated = true }
+        server.onUibcDisabled = { disabledLatch.countDown() }
+
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val body = "wfd_uibc_capability: input_category_list=none;generic_cap_list=none;hidc_cap_list=none;port=50000\r\n" +
+                    "wfd_uibc_setting: enable\r\n"
+                val bodyBytes = body.toByteArray(StandardCharsets.UTF_8)
+                val out = sock.getOutputStream()
+                out.write(
+                    ("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${bodyBytes.size}\r\n\r\n")
+                        .toByteArray(StandardCharsets.UTF_8)
+                )
+                out.write(bodyBytes)
+                out.flush()
+
+                val status = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readLine()
+                assertTrue("Expected 200 OK response, got '$status'", status?.contains("200 OK") == true)
+                assertTrue("onUibcDisabled must fire when both categories are cleared", disabledLatch.await(2, TimeUnit.SECONDS))
+                assertFalse("onUibcNegotiated must NOT fire when both categories are false", negotiated)
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testRtpReceiverTracksLossOutOfOrderAndRollover() {
+        val port = DatagramSocket(0).use { it.localPort }
+        val receiver = RtpReceiver(port = port)
+        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        receiver.expectedSenderIp = "127.0.0.1"
+        receiver.onDataPacket = { _, _, len -> delivered.add(len) }
+
+        fun sendSeq(udp: DatagramSocket, seq: Int) {
+            val pkt = ByteArray(12 + 188)
+            pkt[0] = 0x80.toByte()
+            pkt[1] = 33.toByte()
+            pkt[2] = ((seq ushr 8) and 0xFF).toByte()
+            pkt[3] = (seq and 0xFF).toByte()
+            udp.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("127.0.0.1"), port))
+        }
+
+        try {
+            receiver.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            DatagramSocket().use { udp ->
+                sendSeq(udp, 65534)
+                sendSeq(udp, 1) // Rollover gap: missed 65535 and 0 -> 2 lost
+                sendSeq(udp, 0) // Out-of-order (delta > 32767)
+                sendSeq(udp, 1) // Duplicate of highest seq -> dropped
+                val rxDeadline = System.currentTimeMillis() + 2000
+                while (delivered.size < 3 && System.currentTimeMillis() < rxDeadline) Thread.sleep(20)
+                // Wait >1s so next packet triggers the stats window flush
+                Thread.sleep(1050)
+                sendSeq(udp, 2)
+                val statsDeadline = System.currentTimeMillis() + 2000
+                while (receiver.stats.value.packetsReceived < 4 && System.currentTimeMillis() < statsDeadline) Thread.sleep(25)
+            }
+
+            assertEquals(4, receiver.stats.value.packetsReceived)
+            assertEquals(2L, receiver.stats.value.packetsLost)
+            assertEquals(1L, receiver.stats.value.packetsOutOfOrder)
+        } finally {
+            receiver.release()
         }
     }
 }

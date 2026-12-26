@@ -45,11 +45,11 @@ import com.example.pad2display.ui.components.dimensionsLabel
 @Composable
 fun MainAppScaffold(
     service: SecondScreenService?,
+    modifier: Modifier = Modifier,
     isWfdBeaconActive: Boolean = false,
     isP2pDiscoveryActive: Boolean = false,
     onToggleDiscoverable: (Boolean) -> Unit = { service?.setDiscoverable(it) },
-    onMakeDiscoverable: () -> Unit = { service?.restartActiveMode(force = true) },
-    modifier: Modifier = Modifier
+    onMakeDiscoverable: () -> Unit = { service?.restartActiveMode(force = true) }
 ) {
     // Current navigation tab (Lovable 5 tabs: Overview, Session, Mirror, Diagnostics, Settings)
     var currentTab by rememberSaveable { mutableStateOf(NavTab.OVERVIEW) }
@@ -72,7 +72,6 @@ fun MainAppScaffold(
     val rtpStats = service?.rtpStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
     val videoFormat = service?.videoFormat?.collectAsState()?.value
     val miceDiscoveryState = service?.miceDiscoveryState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceDiscoveryState()
-    val miceServerState = service?.miceServerState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceServerState()
     val eventLogs = service?.eventLogs?.collectAsState()?.value ?: emptyList()
     val uibcState = service?.uibcManager?.state?.collectAsState()?.value ?: com.example.pad2display.uibc.UibcState()
     val isTouchEnabled = uibcState.isTouchEnabled
@@ -294,12 +293,9 @@ fun MainAppScaffold(
                             resolutionPreference = resolutionPreference,
                             scaleMode = scaleMode,
                             isTouchEnabled = isTouchEnabled,
-                            isAudioEnabled = !isAudioMuted,
                             isAudioMuted = isAudioMuted,
                             audioCodecInfo = audioCodecInfo,
-                            audioVolume = audioVolume,
                             onToggleAudioMute = { service?.setAudioMuted(it) },
-                            onSetAudioVolume = { service?.setAudioVolume(it) },
                             streamFps = streamFps,
                             keepScreenAwake = keepScreenAwake,
                             onToggleKeepScreenAwake = { keepScreenAwake = it },
@@ -332,7 +328,6 @@ fun MainAppScaffold(
                             rtpStats = rtpStats,
                             videoFormat = videoFormat,
                             miceDiscoveryState = miceDiscoveryState,
-                            miceServerState = miceServerState,
                             uibcState = uibcState,
                             audioCodecInfo = audioCodecInfo,
                             audioPacketsReceived = audioPacketsReceived,
@@ -352,7 +347,6 @@ fun MainAppScaffold(
                     }
                     NavTab.SETTINGS -> {
                         SettingsScreen(
-                            connectionMode = connectionMode,
                             resolutionPreference = resolutionPreference,
                             latencyProfile = latencyProfile,
                             scaleMode = scaleMode,
@@ -375,9 +369,7 @@ fun MainAppScaffold(
                                 if (!enabled && currentTab == NavTab.DIAGNOSTICS) {
                                     currentTab = NavTab.SETTINGS
                                 }
-                            },
-                            onOpenDeveloperScreen = { currentTab = NavTab.DIAGNOSTICS },
-                            onClearLogs = { service?.clearLogs() }
+                            }
                         )
                     }
                 }

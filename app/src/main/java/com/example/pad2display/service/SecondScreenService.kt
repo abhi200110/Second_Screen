@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Log
 import android.view.Surface
 import androidx.core.app.NotificationCompat
@@ -797,10 +798,11 @@ class SecondScreenService : Service() {
             MirrorConnectionMode.INFRASTRUCTURE_MICE -> {
                 addLog(if (force) "Refreshing MS-MICE discoverability (mDNS + TCP 7250 + RTSP 7236)..." else "Starting MS-MICE listeners (mDNS + TCP 7250 + RTSP 7236)...")
                 _connectionState.value = ConnectionState.DISCOVERING
+                val deviceName = resolveAdvertisedDeviceName()
                 if (force) {
-                    miceDiscovery.restartAdvertising("OnePlus Pad 2")
+                    miceDiscovery.restartAdvertising(deviceName)
                 } else {
-                    miceDiscovery.startAdvertising("OnePlus Pad 2")
+                    miceDiscovery.startAdvertising(deviceName)
                 }
                 miceServer.start()
                 rtspServer.start(DEFAULT_RTSP_PORT)
@@ -816,9 +818,22 @@ class SecondScreenService : Service() {
         updateNotification()
     }
 
+    private fun resolveAdvertisedDeviceName(): String {
+        val configured = try {
+            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        } catch (_: Exception) {
+            null
+        }
+        val raw = configured?.trim()?.takeIf { it.isNotEmpty() }
+            ?: Build.MODEL?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "SecondScreen"
+        return raw.take(32)
+    }
+
     private fun resetActiveMediaPipeline(stopRtspServer: Boolean) {
         activePeerIp = null
         audioStartedForSession = false
+        rtspServer.expectedPeerIp = null
         try { uibcManager.disconnect() } catch (_: Exception) {}
         try { audioPlayer.stop() } catch (_: Exception) {}
         if (stopRtspServer) {
@@ -875,7 +890,7 @@ class SecondScreenService : Service() {
             addLog(">>> [Wi-Fi Direct] Group established! Windows is GO at $goAddress. Connecting RTSP Client...")
             _connectionState.value = ConnectionState.CONNECTING
             updateNotification()
-            rtspServer.connectAsClient(goAddress, DEFAULT_RTSP_PORT)
+            rtspServer.connectAsClient(goAddress, DEFAULT_RTSP_PORT, preferP2p = true)
         } else {
             if (currentState == ConnectionState.STREAMING || currentState == ConnectionState.NEGOTIATING) {
                 addLog("[Wi-Fi Direct] Ignored duplicate P2P GO notification during active session")
@@ -1086,6 +1101,8 @@ class SecondScreenService : Service() {
                 .replace(Regex("\\b[0-9a-fA-F]{0,4}:[0-9a-fA-F:]+(?:%[\\w.-]+)?\\b"), "<peer>")
                 .replace(Regex("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b", RegexOption.IGNORE_CASE), "<uuid>")
                 .replace(Regex("Session(?:\\s+ID)?:\\s*'[^']*'", RegexOption.IGNORE_CASE), "Session: '<redacted>'")
+                .replace(Regex("Source='[^']*'", RegexOption.IGNORE_CASE), "Source='<redacted>'")
+                .replace(Regex("SOURCE_READY from .+?(?= \\()", RegexOption.IGNORE_CASE), "SOURCE_READY from <redacted>")
                 .replace(Regex("from\\s+'[^']*'", RegexOption.IGNORE_CASE), "from '<redacted>'")
                 .take(120)
         }

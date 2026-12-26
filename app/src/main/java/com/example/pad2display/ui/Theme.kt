@@ -1,6 +1,8 @@
 package com.example.pad2display.ui
 
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.core.content.edit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -87,24 +89,6 @@ val LovableDarkColors = LovableColors(
     isDark = true
 )
 
-// Legacy Visily Compatibility Aliases for components referencing old constants
-val VisilyBg get() = LovableDarkColors.background
-val VisilySurface get() = LovableDarkColors.panel
-val VisilyCardBg get() = LovableDarkColors.panel2
-val VisilyCardBorder get() = LovableDarkColors.line
-val VisilyCardSelected get() = LovableDarkColors.panel
-val VisilyPrimary get() = LovableDarkColors.primary
-val VisilyPrimaryLight get() = LovableDarkColors.primaryLight
-val VisilySuccess get() = LovableDarkColors.accent
-val VisilySuccessBg get() = LovableDarkColors.accentBg
-val VisilyWarning get() = LovableDarkColors.warn
-val VisilyWarningBg get() = LovableDarkColors.warnBg
-val VisilyDanger get() = LovableDarkColors.danger
-val VisilyDangerBg get() = LovableDarkColors.dangerBg
-val VisilyTextPrimary get() = LovableDarkColors.foreground
-val VisilyTextSecondary get() = LovableDarkColors.muted
-val VisilyTextMuted get() = LovableDarkColors.muted
-
 val LocalLovableColors = staticCompositionLocalOf { LovableDarkColors }
 
 /**
@@ -118,13 +102,40 @@ object LovableTheme {
 }
 
 /**
- * Global reactive theme state holder.
+ * Global reactive theme state holder persisted in `secondscreen_prefs`.
  */
 object ThemeState {
-    var themeMode by mutableStateOf(AppThemeMode.DARK)
+    private const val PREFS_NAME = "secondscreen_prefs"
+    private const val KEY_THEME_MODE = "theme_mode"
 
-    fun toggleTheme() {
-        themeMode = if (themeMode == AppThemeMode.DARK) AppThemeMode.LIGHT else AppThemeMode.DARK
+    var themeMode by mutableStateOf(AppThemeMode.DARK)
+        private set
+
+    fun init(context: Context) {
+        val saved = try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_THEME_MODE, null)
+        } catch (_: Exception) {
+            null
+        }
+        themeMode = AppThemeMode.entries.firstOrNull { it.name == saved } ?: AppThemeMode.DARK
+    }
+
+    fun updateThemeMode(mode: AppThemeMode, context: Context? = null) {
+        themeMode = mode
+        if (context != null) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit { putString(KEY_THEME_MODE, mode.name) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun toggleTheme(context: Context? = null) {
+        val next = if (themeMode == AppThemeMode.DARK) AppThemeMode.LIGHT else AppThemeMode.DARK
+        updateThemeMode(next, context)
     }
 }
 

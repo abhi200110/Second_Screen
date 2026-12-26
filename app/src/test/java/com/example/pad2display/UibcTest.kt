@@ -678,12 +678,16 @@ class UibcTest {
         val negotiated = java.util.Collections.synchronizedList(mutableListOf<Pair<String, Int>>())
         var lastUseHidc: Boolean? = null
         var lastUseGeneric: Boolean? = null
+        var disabledCount = 0
         server.onUibcCategoriesSelected = { hidc, gen ->
             lastUseHidc = hidc
             lastUseGeneric = gen
         }
         server.onUibcNegotiated = { ip, uibcPort ->
             negotiated.add(ip to uibcPort)
+        }
+        server.onUibcDisabled = {
+            disabledCount++
         }
 
         try {
@@ -738,7 +742,7 @@ class UibcTest {
                 assertFalse(lastUseHidc ?: true)
                 assertTrue(lastUseGeneric ?: false)
 
-                // 4. Subsequent SET_PARAMETER clearing categories with =none disables both flags cleanly
+                // 4. Subsequent SET_PARAMETER clearing categories with =none disables UIBC without re-negotiating
                 val clearBody = "wfd_uibc_capability: input_category_list=none;generic_cap_list=none;hidc_cap_list=none;port=44556\r\n"
                 out.write(("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 4\r\nContent-Length: ${clearBody.length}\r\n\r\n$clearBody").toByteArray(StandardCharsets.UTF_8))
                 out.flush()
@@ -748,8 +752,8 @@ class UibcTest {
                     val line = reader.readLine() ?: break
                     if (line.isEmpty()) break
                 }
-                assertFalse(lastUseHidc ?: true)
-                assertFalse(lastUseGeneric ?: true)
+                assertEquals("Clearing all categories must disable UIBC", 1, disabledCount)
+                assertEquals("Clearing all categories must not re-invoke onUibcNegotiated", listOf("127.0.0.1" to 44556), negotiated)
             }
         } finally {
             server.release()
@@ -825,6 +829,224 @@ class UibcTest {
             assertEquals(0x01, bytes[reportsOffset + 9].toInt() and 0xFF)
             assertEquals(0x01, bytes[reportsOffset + 14 + 9].toInt() and 0xFF)
             assertEquals(0x00, bytes[reportsOffset + 28 + 9].toInt() and 0xFF)
+        } finally {
+            mgr.release()
+            try { server.close() } catch (_: Exception) {}
+            acceptThread.join(500)
+        }
+    }
+
+    @Test
+    fun testStylusEventGenericOnlySkipsHidcAndHover() {
+        val server = ServerSocket(0)
+        val stream = java.io.ByteArrayOutputStream()
+        val doneLatch = CountDownLatch(1)
+
+        val acceptThread = Thread {
+            try {
+                server.accept().use { client ->
+                    client.soTimeout = 3000
+                    val inp = client.getInputStream()
+                    val buf = ByteArray(128)
+                    while (stream.size() < 28) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        stream.write(buf, 0, n)
+                    }
+                    if (stream.size() >= 28) {
+                        doneLatch.countDown()
+                    }
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val mgr = UibcManager()
+        try {
+            mgr.setInputCategories(useHidc = false, useGeneric = true)
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+
+            val deadline = System.currentTimeMillis() + 3000
+            while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue(mgr.isUibcConnected.value)
+
+            val ptr = TouchPointer(pointerId = 0, x = 400, y = 300, isStylus = true, pressure = 0.75f, inRange = true)
+            // Hover in Generic-only mode must be skipped
+            mgr.sendStylusEvent(ptr, isDown = false, inRange = true)
+            // Tip down -> Generic Touch Down (14 bytes)
+            mgr.sendStylusEvent(ptr, isDown = true, inRange = true)
+            // Tip up (out of range) -> Generic Touch Up (14 bytes)
+            mgr.sendStylusEvent(ptr.copy(inRange = false), isDown = false, inRange = false)
+
+            assertTrue("Generic DOWN and UP packets must arrive", doneLatch.await(3, TimeUnit.SECONDS))
+            Thread.sleep(100)
+            val bytes = stream.toByteArray()
+            assertEquals("Only Generic DOWN (14B) and UP (14B) must be sent (no hover, no HIDC Pen)", 28, bytes.size)
+
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            assertEquals(0x00, bb.get(0).toInt() and 0xFF)
+            assertEquals(0x00, bb.get(1).toInt() and 0xFF) // Generic category
+            assertEquals(GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN.value, bb.get(4).toInt() and 0xFF)
+
+            assertEquals(0x00, bb.get(14).toInt() and 0xFF)
+            assertEquals(0x00, bb.get(15).toInt() and 0xFF) // Generic category
+            assertEquals(GenericInputType.LEFT_MOUSE_UP_TOUCH_UP.value, bb.get(18).toInt() and 0xFF)
+        } finally {
+            mgr.release()
+            try { server.close() } catch (_: Exception) {}
+            acceptThread.join(500)
+        }
+    }
+
+    @Test
+    fun testSendKeyEventRespectsSelectedInputCategories() {
+        // Case 1: GENERIC only -> only 12-byte Generic KEY_DOWN packet
+        run {
+            val server = ServerSocket(0)
+            val stream = java.io.ByteArrayOutputStream()
+            val latch = CountDownLatch(1)
+            val acceptThread = Thread {
+                try {
+                    server.accept().use { client ->
+                        client.soTimeout = 300
+                        val inp = client.getInputStream()
+                        val buf = ByteArray(128)
+                        while (true) {
+                            val n = try { inp.read(buf) } catch (_: java.net.SocketTimeoutException) { break }
+                            if (n <= 0) break
+                            stream.write(buf, 0, n)
+                            if (stream.size() >= 12) latch.countDown()
+                        }
+                    }
+                } catch (_: Exception) {}
+            }.apply { isDaemon = true; start() }
+
+            val mgr = UibcManager()
+            try {
+                mgr.setInputCategories(useHidc = false, useGeneric = true)
+                mgr.onNegotiated("127.0.0.1", server.localPort)
+                val deadline = System.currentTimeMillis() + 3000
+                while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                assertTrue(mgr.isUibcConnected.value)
+
+                mgr.sendKeyEvent(0x5D, isDown = true)
+                assertTrue("Generic key packet must arrive", latch.await(3, TimeUnit.SECONDS))
+                acceptThread.join(600)
+
+                val bytes = stream.toByteArray()
+                assertEquals("GENERIC-only mode must emit only 12-byte Generic key packet", 12, bytes.size)
+                assertEquals(0x00, bytes[1].toInt() and 0x0F)
+                assertEquals(GenericInputType.KEY_DOWN.value, bytes[4].toInt() and 0xFF)
+            } finally {
+                mgr.release()
+                try { server.close() } catch (_: Exception) {}
+                acceptThread.join(500)
+            }
+        }
+
+        // Case 2: HIDC only -> descriptors + only 18-byte HIDC Keyboard packet
+        run {
+            val server = ServerSocket(0)
+            val stream = java.io.ByteArrayOutputStream()
+            val latch = CountDownLatch(1)
+            val d1Size = (9 + UibcProtocol.WINDOWS_MOUSE_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+            val d2Size = (9 + UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+            val d3Size = (9 + UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+            val descTotal = d1Size + d2Size + d3Size
+            val acceptThread = Thread {
+                try {
+                    server.accept().use { client ->
+                        client.soTimeout = 300
+                        val inp = client.getInputStream()
+                        val buf = ByteArray(1024)
+                        while (true) {
+                            val n = try { inp.read(buf) } catch (_: java.net.SocketTimeoutException) { break }
+                            if (n <= 0) break
+                            stream.write(buf, 0, n)
+                            if (stream.size() >= descTotal + 18) latch.countDown()
+                        }
+                    }
+                } catch (_: Exception) {}
+            }.apply { isDaemon = true; start() }
+
+            val mgr = UibcManager()
+            try {
+                mgr.setInputCategories(useHidc = true, useGeneric = false)
+                mgr.onNegotiated("127.0.0.1", server.localPort)
+                val deadline = System.currentTimeMillis() + 3000
+                while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                assertTrue(mgr.isUibcConnected.value)
+
+                mgr.sendKeyEvent(0x5D, isDown = true)
+                assertTrue("HIDC key packet must arrive", latch.await(3, TimeUnit.SECONDS))
+                acceptThread.join(600)
+
+                val bytes = stream.toByteArray()
+                assertEquals("HIDC-only mode must emit only descriptors + 18-byte HIDC keyboard packet", descTotal + 18, bytes.size)
+                assertEquals(0x01, bytes[descTotal + 1].toInt() and 0x0F)
+                assertEquals(HidType.KEYBOARD.value, bytes[descTotal + 5].toInt() and 0xFF)
+                assertEquals(0x65, bytes[descTotal + 11].toInt() and 0xFF)
+            } finally {
+                mgr.release()
+                try { server.close() } catch (_: Exception) {}
+                acceptThread.join(500)
+            }
+        }
+    }
+
+    @Test
+    fun testUibcManagerReconnectDrainsStaleQueuedPackets() {
+        val server = ServerSocket(0)
+        val stream = java.io.ByteArrayOutputStream()
+        val latch = CountDownLatch(1)
+
+        val acceptThread = Thread {
+            try {
+                server.accept().use { client ->
+                    client.soTimeout = 300
+                    val inp = client.getInputStream()
+                    val buf = ByteArray(128)
+                    while (true) {
+                        val n = try { inp.read(buf) } catch (_: java.net.SocketTimeoutException) { break }
+                        if (n <= 0) break
+                        stream.write(buf, 0, n)
+                        if (stream.size() >= 14) latch.countDown()
+                    }
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val mgr = UibcManager()
+        try {
+            mgr.setInputCategories(useHidc = false, useGeneric = true)
+
+            // Inject a stale packet directly into eventChannel while disconnected
+            val stalePacket = UibcProtocol.buildGenericTouchEvent(
+                type = GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN,
+                pointers = listOf(TouchPointer(pointerId = 0, x = 999, y = 999))
+            )
+            val channelField = UibcManager::class.java.getDeclaredField("eventChannel")
+            channelField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val channel = channelField.get(mgr) as kotlinx.coroutines.channels.Channel<ByteArray>
+            assertTrue(channel.trySend(stalePacket).isSuccess)
+
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue(mgr.isUibcConnected.value)
+
+            mgr.sendTouchEvent(
+                GenericInputType.LEFT_MOUSE_DOWN_TOUCH_DOWN,
+                listOf(TouchPointer(pointerId = 0, x = 123, y = 456))
+            )
+            assertTrue("Fresh packet must arrive", latch.await(3, TimeUnit.SECONDS))
+            acceptThread.join(600)
+
+            val bytes = stream.toByteArray()
+            assertEquals("Stale queued packet must have been drained before new session", 14, bytes.size)
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            assertEquals(123, bb.getShort(9).toInt() and 0xFFFF)
+            assertEquals(456, bb.getShort(11).toInt() and 0xFFFF)
         } finally {
             mgr.release()
             try { server.close() } catch (_: Exception) {}

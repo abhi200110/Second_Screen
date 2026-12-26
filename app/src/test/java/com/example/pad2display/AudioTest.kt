@@ -285,4 +285,32 @@ class AudioTest {
         player.stop()
         player.release()
     }
+
+    @Test
+    fun testAudioPlayerAlternatingSampleRateAdtsLifecycleSafe() {
+        fun makeAdtsFrame(sampleRateIdx: Int, frameLen: Int = 16): ByteArray {
+            val frame = ByteArray(frameLen)
+            frame[0] = 0xFF.toByte()
+            frame[1] = 0xF1.toByte()
+            frame[2] = ((1 shl 6) or (sampleRateIdx shl 2)).toByte()
+            frame[3] = (0x80 or ((frameLen shr 11) and 0x03)).toByte()
+            frame[4] = ((frameLen shr 3) and 0xFF).toByte()
+            frame[5] = (((frameLen and 0x07) shl 5) or 0x1F).toByte()
+            frame[6] = 0xFC.toByte()
+            return frame
+        }
+
+        val adts48k = makeAdtsFrame(sampleRateIdx = 3) // 48000 Hz stereo
+        val adts44k = makeAdtsFrame(sampleRateIdx = 4) // 44100 Hz stereo
+
+        val player = com.example.pad2display.media.AudioPlayer()
+        player.start()
+        for (i in 0 until 6) {
+            val frame = if (i % 2 == 0) adts48k else adts44k
+            player.feedAudioData(frame, frame.size, i * 20_000L, true)
+        }
+        Thread.sleep(80)
+        player.stop()
+        player.release()
+    }
 }

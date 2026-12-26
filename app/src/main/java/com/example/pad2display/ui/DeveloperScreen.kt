@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.sp
 import com.example.pad2display.media.RtpReceiverStats
 import com.example.pad2display.media.VideoFormatInfo
 import com.example.pad2display.mice.MiceDiscoveryState
-import com.example.pad2display.mice.MiceServerState
 import com.example.pad2display.rtsp.RtspEngineState
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.MirrorConnectionMode
@@ -90,7 +89,8 @@ fun DeveloperScreen(
     rtpStats: RtpReceiverStats,
     videoFormat: VideoFormatInfo?,
     miceDiscoveryState: MiceDiscoveryState,
-    miceServerState: MiceServerState,
+    eventLogs: List<String>,
+    modifier: Modifier = Modifier,
     uibcState: UibcState = UibcState(),
     audioCodecInfo: String = "Inactive",
     audioPacketsReceived: Long = 0L,
@@ -103,11 +103,9 @@ fun DeveloperScreen(
     reconnectAttempts: Int = 0,
     streamFps: Int = 60,
     isWfdBeaconActive: Boolean = false,
-    eventLogs: List<String>,
     onClose: (() -> Unit)? = null,
     onClearLogs: () -> Unit = {},
-    onRequestKeyframe: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onRequestKeyframe: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isStreaming = connectionState == ConnectionState.STREAMING

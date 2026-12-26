@@ -316,6 +316,7 @@ class RtspServer(
                     val previous = activeSocket
                     val prevSession = sessionJob
                     activeSocket = clientSocket
+                    activeRemoteIp = peerHost ?: "127.0.0.1"
                     if (previous != null && previous !== clientSocket) {
                         try {
                             previous.close()
@@ -363,7 +364,13 @@ class RtspServer(
      * Automatically binds socket to the local P2P interface IP to enforce correct kernel routing.
      */
     @Synchronized
-    fun connectAsClient(sourceIp: String, sourceRtspPort: Int, maxRetries: Int = 45, retryDelayMs: Long = 1000) {
+    fun connectAsClient(
+        sourceIp: String,
+        sourceRtspPort: Int,
+        maxRetries: Int = 45,
+        retryDelayMs: Long = 1000,
+        preferP2p: Boolean = false
+    ) {
         val targetAddress = "$sourceIp:$sourceRtspPort"
         if (_engineState.value.mode == "CLIENT" && isSameEndpoint(_engineState.value.remoteAddress, sourceIp, sourceRtspPort)) {
             if (_engineState.value.isConnected && activeSocket?.isConnected == true && activeSocket?.isClosed == false) {
@@ -406,7 +413,7 @@ class RtspServer(
                     s.reuseAddress = true
 
                     // Enforce local interface and Android Network routing (for multi-homed P2P vs wlan0)
-                    NetworkMonitor.bindSocketToDestinationNetwork(context, s, sourceIp) { msg ->
+                    NetworkMonitor.bindSocketToDestinationNetwork(context, s, sourceIp, preferP2p = preferP2p) { msg ->
                         log(msg)
                     }
 
@@ -832,8 +839,12 @@ class RtspServer(
                     }
 
                     val targetPort = negotiatedUibcPort
+                    val hasActiveCategory = uibcUseHidc || uibcUseGeneric
                     if (isDisable) {
                         log(">>> UIBC Disabled by Source")
+                        onUibcDisabled?.invoke()
+                    } else if (!hasActiveCategory) {
+                        log(">>> UIBC has no active input categories (HIDC=false, GENERIC=false); disabling UIBC")
                         onUibcDisabled?.invoke()
                     } else if (uibcSettingEnabled && targetPort != null && targetPort in 1..65535) {
                         log(">>> UIBC Enabled by Source on port $targetPort (HIDC=$uibcUseHidc, GENERIC=$uibcUseGeneric)! Triggering UIBC connection to $remoteIp:$targetPort...")
@@ -970,9 +981,14 @@ class RtspServer(
             if (uibcSettingEnabled) {
                 negotiatedUibcPort?.let { port ->
                     if (port > 0) {
-                        log(">>> Post-PLAY: Ensuring UIBC connection active to $remoteIp:$port...")
-                        onUibcCategoriesSelected?.invoke(uibcUseHidc, uibcUseGeneric)
-                        onUibcNegotiated?.invoke(remoteIp, port)
+                        if (uibcUseHidc || uibcUseGeneric) {
+                            log(">>> Post-PLAY: Ensuring UIBC connection active to $remoteIp:$port...")
+                            onUibcCategoriesSelected?.invoke(uibcUseHidc, uibcUseGeneric)
+                            onUibcNegotiated?.invoke(remoteIp, port)
+                        } else {
+                            log(">>> Post-PLAY: Skipping UIBC connection (HIDC=false, GENERIC=false)")
+                            onUibcDisabled?.invoke()
+                        }
                     }
                 }
             }
@@ -1061,7 +1077,7 @@ class RtspServer(
             // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
             append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
             append("wfd_content_protection: none\r\n")
-            append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, SingleTouch/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n")
+            append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, SingleTouch/USB, MultiTouch/USB;port=none\r\n")
             append("wfd_connector_type: 05\r\n")
             append("wfd_standby_resume_capability: none\r\n")
 

@@ -195,16 +195,25 @@ class NetworkMonitor(
             return (ipv4ToInt(a) and mask) == (ipv4ToInt(b) and mask)
         }
 
+        internal fun isLikelyP2pDestination(destIp: String): Boolean {
+            val normalized = destIp.trim()
+            return normalized.startsWith("192.168.49.") || normalized.startsWith("192.168.137.")
+        }
+
         /**
-         * Resolves the local IPv4 address matching [destIp]'s CIDR subnet, or on a p2p interface.
+         * Resolves the local IPv4 address matching [destIp]'s CIDR subnet, or on a p2p interface
+         * when [preferP2p] is true or [destIp] looks like a P2P/hotspot address.
          * Returns null immediately for loopback destinations (`127.0.0.1`, `::1`) so loopback/ADB
          * sockets never get pinned to `p2p0` or `wlan0`.
          */
-        fun findLocalAddressForDestination(destIp: String): InetAddress? {
-            return resolveLocalEndpointForDestination(destIp)?.first
+        fun findLocalAddressForDestination(destIp: String, preferP2p: Boolean = false): InetAddress? {
+            return resolveLocalEndpointForDestination(destIp, preferP2p)?.first
         }
 
-        private fun resolveLocalEndpointForDestination(destIp: String): Pair<InetAddress, String>? {
+        private fun resolveLocalEndpointForDestination(
+            destIp: String,
+            preferP2p: Boolean = false
+        ): Pair<InetAddress, String>? {
             try {
                 if (isLoopbackTarget(destIp)) {
                     return null
@@ -234,12 +243,14 @@ class NetworkMonitor(
                     }
                 }
 
-                for (iface in ifaces) {
-                    if (!iface.isUp || iface.isLoopback) continue
-                    if (iface.name.contains("p2p", ignoreCase = true)) {
-                        for (addr in iface.inetAddresses) {
-                            if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                                return addr to iface.name
+                if (preferP2p || isLikelyP2pDestination(destIp)) {
+                    for (iface in ifaces) {
+                        if (!iface.isUp || iface.isLoopback) continue
+                        if (iface.name.contains("p2p", ignoreCase = true)) {
+                            for (addr in iface.inetAddresses) {
+                                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                    return addr to iface.name
+                                }
                             }
                         }
                     }
@@ -262,6 +273,7 @@ class NetworkMonitor(
             context: Context?,
             socket: java.net.Socket,
             destIp: String,
+            preferP2p: Boolean = false,
             onLog: (String) -> Unit = {}
         ) {
             if (isLoopbackTarget(destIp)) return
@@ -272,7 +284,7 @@ class NetworkMonitor(
             }
             if (destAddr?.isLoopbackAddress == true) return
 
-            val matchedLocal = resolveLocalEndpointForDestination(destIp)
+            val matchedLocal = resolveLocalEndpointForDestination(destIp, preferP2p)
             if (matchedLocal != null) {
                 try {
                     socket.bind(java.net.InetSocketAddress(matchedLocal.first, 0))
@@ -283,7 +295,8 @@ class NetworkMonitor(
             }
 
             if (context == null) return
-            val isLocalP2p = matchedLocal?.second?.contains("p2p", ignoreCase = true) == true || matchedLocal == null
+            val isLocalP2p = matchedLocal?.second?.contains("p2p", ignoreCase = true) == true ||
+                (matchedLocal == null && (preferP2p || isLikelyP2pDestination(destIp)))
             try {
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
                 @Suppress("DEPRECATION")

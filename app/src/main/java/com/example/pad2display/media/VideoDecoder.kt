@@ -129,21 +129,28 @@ class VideoDecoder(
         }
     }
 
-    @Synchronized
+    private data class DetachedCodec(
+        val codec: MediaCodec?,
+        val inputJob: Job?,
+        val outputJob: Job?
+    )
+
     fun setCodecType(newType: VideoCodecType) {
-        if (_activeCodecType.value == newType) return
-        val oldType = _activeCodecType.value
-        log("Switching video codec standard: ${oldType.displayName} -> ${newType.displayName}")
-        _activeCodecType.value = newType
-        _decoderName.value = newType.defaultDecoderName
+        val surface = synchronized(this) {
+            if (_activeCodecType.value == newType) return
+            val oldType = _activeCodecType.value
+            log("Switching video codec standard: ${oldType.displayName} -> ${newType.displayName}")
+            _activeCodecType.value = newType
+            _decoderName.value = newType.defaultDecoderName
 
-        // Reset parameter sets for new codec type
-        cachedVps = null
-        cachedSps = null
-        cachedPps = null
-        pendingKeyframe = null
+            // Reset parameter sets for new codec type
+            cachedVps = null
+            cachedSps = null
+            cachedPps = null
+            pendingKeyframe = null
+            renderSurface
+        }
 
-        val surface = renderSurface
         if (surface != null && surface.isValid) {
             initCodec(surface)
             onRequestKeyframe?.invoke()
@@ -153,53 +160,68 @@ class VideoDecoder(
     fun isSurfaceAttached(surface: Surface): Boolean =
         renderSurface === surface && codec != null && isConfigured
 
-    @Synchronized
     fun setSurface(surface: Surface?) {
         if (surface != null && surface.isValid) {
-            val hasCsd = cachedSps != null && cachedPps != null &&
-                (_activeCodecType.value != VideoCodecType.HEVC || cachedVps != null)
-            if (renderSurface === surface && ((codec != null && isConfigured) || !hasCsd)) {
-                return
-            }
-            renderSurface = surface
-            val c = codec
-            if (c != null && isConfigured) {
-                try {
-                    c.setOutputSurface(surface)
-                    log("Dynamically re-attached Surface to active hardware decoder (${_activeFormat.value?.displayString ?: "running"})")
-                    // Request fresh IDR keyframe to paint the new surface immediately
-                    onRequestKeyframe?.invoke()
+            val needsInit = synchronized(this) {
+                val hasCsd = cachedSps != null && cachedPps != null &&
+                    (_activeCodecType.value != VideoCodecType.HEVC || cachedVps != null)
+                if (renderSurface === surface && ((codec != null && isConfigured) || !hasCsd)) {
                     return
-                } catch (e: Exception) {
-                    log("Dynamic setOutputSurface failed ($e), re-initializing codec on new surface")
+                }
+                renderSurface = surface
+                val c = codec
+                if (c != null && isConfigured) {
+                    try {
+                        c.setOutputSurface(surface)
+                        log("Dynamically re-attached Surface to active hardware decoder (${_activeFormat.value?.displayString ?: "running"})")
+                        false
+                    } catch (e: Exception) {
+                        log("Dynamic setOutputSurface failed ($e), re-initializing codec on new surface")
+                        true
+                    }
+                } else {
+                    true
                 }
             }
-            initCodec(surface)
+            if (needsInit) {
+                initCodec(surface)
+            }
+            // Request fresh IDR keyframe to paint the new surface immediately
             onRequestKeyframe?.invoke()
         } else {
-            renderSurface = surface
+            synchronized(this) {
+                renderSurface = surface
+            }
             // When surface is detached (e.g. app in background or device rotating),
             // do not release codec immediately so SPS/PPS state and decoder continuity are kept alive!
             log("Surface detached (in background / rotating). Decoder keeping state alive.")
         }
     }
 
-    @Synchronized
     private fun initCodec(surface: Surface) {
-        releaseCodec()
-        val currentType = _activeCodecType.value
-        val vps = cachedVps
-        val sps = cachedSps
-        val pps = cachedPps
-        val hasCompleteCsd = sps != null && pps != null &&
-            (currentType != VideoCodecType.HEVC || vps != null)
-        if (!hasCompleteCsd) {
-            // Defer MediaCodec creation until the first SPS/PPS keyframe arrives so the codec is configured once cleanly.
-            renderSurface = surface
-            log("Surface ready; waiting for initial ${currentType.displayName} SPS/PPS before starting decoder")
-            return
-        }
-        try {
+        val detached = synchronized(this) { detachCodecLocked() }
+        finishReleaseCodec(detached)
+
+        synchronized(this) {
+            if (renderSurface !== surface || !surface.isValid) {
+                return
+            }
+            val currentType = _activeCodecType.value
+            val vps = cachedVps
+            val sps = cachedSps
+            val pps = cachedPps
+            val hasCompleteCsd = sps != null && pps != null &&
+                (currentType != VideoCodecType.HEVC || vps != null)
+            if (!hasCompleteCsd) {
+                // Defer MediaCodec creation until the first SPS/PPS keyframe arrives so the codec is configured once cleanly.
+                renderSurface = surface
+                log("Surface ready; waiting for initial ${currentType.displayName} SPS/PPS before starting decoder")
+                return
+            }
+            if (codec != null && isConfigured) {
+                return
+            }
+            try {
             val formatWithOperatingRate = buildDecoderFormat(
                 codecType = currentType,
                 vps = vps,
@@ -362,8 +384,9 @@ class VideoDecoder(
             pendingKeyframe?.let { kf ->
                 inputQueue.offer(AccessUnit(kf, kf.size, System.nanoTime() / 1000, true))
             }
-        } catch (e: Exception) {
-            log("Failed to initialize MediaCodec (${currentType.mimeType}): ${e.message}")
+            } catch (e: Exception) {
+                log("Failed to initialize MediaCodec (${currentType.mimeType}): ${e.message}")
+            }
         }
     }
 
@@ -372,6 +395,7 @@ class VideoDecoder(
      * Extracts VPS/SPS/PPS, caches keyframes, and submits asynchronously to input queue.
      */
     fun decodeAccessUnit(data: ByteArray, length: Int, ptsUs: Long) {
+        if (length <= 0 || length > data.size) return
         val isHevc = _activeCodecType.value == VideoCodecType.HEVC
         val nals = extractNalUnits(data, length, isHevc)
         var hasKeyframe = false
@@ -472,26 +496,31 @@ class VideoDecoder(
     internal val queuedFrameCountForTest: Int
         get() = inputQueue.size
 
-    fun releaseCodec() {
-        val prevCodec: MediaCodec?
-        val prevIn: Job?
-        val prevOut: Job?
-        synchronized(this) {
-            prevCodec = codec
-            prevIn = inputJob
-            prevOut = outputJob
-            isConfigured = false
-            configuredWithCsd = false
-            codec = null
-            inputJob = null
-            outputJob = null
-            synchronized(queueStateLock) {
-                awaitingKeyframe = false
-                inputQueue.clear()
-            }
+    private fun detachCodecLocked(): DetachedCodec? {
+        val prevCodec = codec
+        val prevIn = inputJob
+        val prevOut = outputJob
+        isConfigured = false
+        configuredWithCsd = false
+        codec = null
+        inputJob = null
+        outputJob = null
+        synchronized(queueStateLock) {
+            awaitingKeyframe = false
+            inputQueue.clear()
         }
+        return if (prevCodec != null || prevIn != null || prevOut != null) {
+            DetachedCodec(prevCodec, prevIn, prevOut)
+        } else {
+            null
+        }
+    }
 
-        // Join workers outside the lock before stopping/releasing MediaCodec so workers never race with native teardown
+    private fun finishReleaseCodec(detached: DetachedCodec?) {
+        if (detached == null) return
+        val prevIn = detached.inputJob
+        val prevOut = detached.outputJob
+        // Join workers outside any lock before stopping/releasing MediaCodec so workers never race with native teardown
         if (prevIn != null || prevOut != null) {
             try {
                 runBlocking {
@@ -503,6 +532,7 @@ class VideoDecoder(
             } catch (_: Exception) {}
         }
 
+        val prevCodec = detached.codec
         if (prevCodec != null) {
             try {
                 prevCodec.stop()
@@ -513,16 +543,23 @@ class VideoDecoder(
         _activeFormat.value = null
     }
 
-    @Synchronized
-    private fun reconfigureWithCsdIfNeeded(): Boolean {
-        if (configuredWithCsd) return false
-        val surface = renderSurface ?: return false
-        if (!surface.isValid) return false
-        val sps = cachedSps ?: return false
-        val pps = cachedPps ?: return false
-        if (_activeCodecType.value == VideoCodecType.HEVC && cachedVps == null) return false
+    fun releaseCodec() {
+        val detached = synchronized(this) { detachCodecLocked() }
+        finishReleaseCodec(detached)
+    }
 
-        log("Bootstrapping decoder with initial stream CSD (SPS ${sps.size}B, PPS ${pps.size}B)...")
+    private fun reconfigureWithCsdIfNeeded(): Boolean {
+        val surface = synchronized(this) {
+            if (configuredWithCsd) return false
+            val s = renderSurface ?: return false
+            if (!s.isValid) return false
+            val sps = cachedSps ?: return false
+            val pps = cachedPps ?: return false
+            if (_activeCodecType.value == VideoCodecType.HEVC && cachedVps == null) return false
+
+            log("Bootstrapping decoder with initial stream CSD (SPS ${sps.size}B, PPS ${pps.size}B)...")
+            s
+        }
         initCodec(surface)
         return true
     }
@@ -559,14 +596,19 @@ class VideoDecoder(
         return format
     }
 
-    @Synchronized
     fun resetSession() {
-        awaitingKeyframe = false
-        releaseCodec()
-        cachedVps = null
-        cachedSps = null
-        cachedPps = null
-        pendingKeyframe = null
+        val detached = synchronized(this) {
+            synchronized(queueStateLock) {
+                awaitingKeyframe = false
+            }
+            val d = detachCodecLocked()
+            cachedVps = null
+            cachedSps = null
+            cachedPps = null
+            pendingKeyframe = null
+            d
+        }
+        finishReleaseCodec(detached)
     }
 
     fun release() {

@@ -64,21 +64,18 @@ fun SessionScreen(
     resolutionPreference: ResolutionPreference,
     scaleMode: DisplayScaleMode,
     isTouchEnabled: Boolean,
-    isAudioEnabled: Boolean,
+    onOpenFullscreen: () -> Unit,
+    onDisconnect: () -> Unit,
+    onNavigateTab: (NavTab) -> Unit,
+    modifier: Modifier = Modifier,
     isAudioMuted: Boolean = false,
     audioCodecInfo: String = "Inactive",
-    audioVolume: Float = 1.0f,
     onToggleAudioMute: (Boolean) -> Unit = {},
-    onSetAudioVolume: (Float) -> Unit = {},
     streamFps: Int = 60,
     keepScreenAwake: Boolean = true,
     onToggleKeepScreenAwake: (Boolean) -> Unit = {},
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
-    onToggleTouch: () -> Unit = {},
-    onOpenFullscreen: () -> Unit,
-    onDisconnect: () -> Unit,
-    onNavigateTab: (NavTab) -> Unit,
-    modifier: Modifier = Modifier
+    onToggleTouch: () -> Unit = {}
 ) {
     val isStreaming = connectionState == ConnectionState.STREAMING
     val sourceHost = if (rtspState.remoteAddress != "None") rtspState.remoteAddress else "Windows PC"

@@ -19,6 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 
 private const val TAG = "RtpReceiver"
 const val DEFAULT_RTP_PORT = 19000
@@ -29,6 +30,8 @@ data class RtpReceiverStats(
     val packetsReceived: Long = 0,
     val bytesReceived: Long = 0,
     val bitrateMbps: Double = 0.0,
+    val packetsLost: Long = 0,
+    val packetsOutOfOrder: Long = 0,
     val lastSender: String = "None"
 )
 
@@ -65,6 +68,7 @@ class RtpReceiver(
         val s = DatagramSocket(null)
         try {
             s.reuseAddress = true
+            s.soTimeout = 1000
             s.receiveBufferSize = 6 * 1024 * 1024 // 6 MB receive buffer to prevent packet drops on 5 GHz bursts
             try {
                 s.trafficClass = 0xB8 // DSCP EF (46) expedited forwarding priority
@@ -95,6 +99,8 @@ class RtpReceiver(
             }
             var totalPackets = 0L
             var totalBytes = 0L
+            var totalLost = 0L
+            var totalOutOfOrder = 0L
             var windowBytes = 0L
             var windowTime = System.currentTimeMillis()
             var lastSeq = -1
@@ -108,7 +114,26 @@ class RtpReceiver(
                 while (isActive && !s.isClosed) {
                     // Reset packet length before each receive to avoid DatagramSocket length truncation
                     packet.length = buffer.size
-                    s.receive(packet)
+                    try {
+                        s.receive(packet)
+                    } catch (_: SocketTimeoutException) {
+                        if (_stats.value.bitrateMbps != 0.0 ||
+                            _stats.value.packetsReceived != totalPackets ||
+                            _stats.value.packetsLost != totalLost ||
+                            _stats.value.packetsOutOfOrder != totalOutOfOrder
+                        ) {
+                            _stats.value = _stats.value.copy(
+                                packetsReceived = totalPackets,
+                                bytesReceived = totalBytes,
+                                bitrateMbps = 0.0,
+                                packetsLost = totalLost,
+                                packetsOutOfOrder = totalOutOfOrder
+                            )
+                        }
+                        windowBytes = 0L
+                        windowTime = System.currentTimeMillis()
+                        continue
+                    }
                     val len = packet.length
                     val senderIp = packet.address?.hostAddress
                     val sender = packet.socketAddress.toString()
@@ -147,10 +172,21 @@ class RtpReceiver(
                     if (payloadEnd <= payloadOffset) continue
 
                     val seq = ((buffer[2].toInt() and 0xFF) shl 8) or (buffer[3].toInt() and 0xFF)
-                    if (lastSeq >= 0 && seq == lastSeq) {
-                        continue
+                    if (lastSeq >= 0) {
+                        val delta = (seq - lastSeq) and 0xFFFF
+                        if (delta == 0) {
+                            continue
+                        } else if (delta in 2..32767) {
+                            totalLost += (delta - 1)
+                            lastSeq = seq
+                        } else if (delta > 32767) {
+                            totalOutOfOrder++
+                        } else {
+                            lastSeq = seq
+                        }
+                    } else {
+                        lastSeq = seq
                     }
-                    lastSeq = seq
 
                     onDataPacket?.invoke(buffer, payloadOffset, payloadEnd - payloadOffset)
 
@@ -166,6 +202,8 @@ class RtpReceiver(
                             packetsReceived = totalPackets,
                             bytesReceived = totalBytes,
                             bitrateMbps = (mbps * 100).toLong() / 100.0,
+                            packetsLost = totalLost,
+                            packetsOutOfOrder = totalOutOfOrder,
                             lastSender = sender
                         )
                         windowBytes = 0L
