@@ -300,8 +300,10 @@ Network-facing code must never assume that remote input is trustworthy.
 Before merging security-sensitive changes, verify:
 
 * No credentials or secrets are committed.
-* No private keys are committed.
+* No private keys, keystores, `.env` files, or `google-services.json` are committed.
 * No debug credentials are included.
+* No personal or local environment identifiers are committed in docs, comments, scripts, or logs — including local OS user paths (`C:\Users\<name>` / `/Users/<name>`), real device ADB serials, Wi-Fi SSIDs/BSSIDs, real MAC addresses, VPN/tunnel adapter names, or personal LAN IPs (use placeholders such as `<device-serial>`, `<p2p-mac>`, `<tablet-lan-ip>`, `%LOCALAPPDATA%`).
+* No stray screenshots, packet captures (`.pcap`), heap dumps (`.hprof`), APKs, or build artifacts are committed.
 * No unnecessary ports are exposed.
 * Network input is validated.
 * Packet sizes are bounded.
@@ -602,7 +604,7 @@ Any AI coding agent working on SecondScreen must:
 8. Report failures honestly.
 9. Never claim hardware verification without hardware evidence.
 10. Never claim Windows/WFD verification without actual Windows testing.
-11. Never commit secrets.
+11. Never commit secrets, private keys, keystores, personal OS paths, real device serials, Wi-Fi SSIDs/BSSIDs, real MAC addresses, personal LAN IPs, or stray screenshots/build artifacts. Use placeholders in docs and scripts.
 12. Never force-push unless explicitly authorized.
 13. Never rewrite production history.
 14. Never merge its own feature into `main` without the defined release process.
