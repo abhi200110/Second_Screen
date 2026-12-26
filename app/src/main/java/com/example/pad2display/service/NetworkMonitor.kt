@@ -6,6 +6,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
 import com.example.pad2display.BuildConfig
@@ -22,9 +24,23 @@ data class NetworkStatus(
     val isConnected: Boolean = false,
     val ipAddress: String? = null,
     val linkDownstreamKbps: Int = 0,
+    val frequencyMhz: Int = 0,
+    val linkSpeedMbps: Int = 0,
+    val rssiDbm: Int = 0,
     val isWifi: Boolean = true,
     val lastEvent: String = "Standby"
-)
+) {
+    val is24Ghz: Boolean
+        get() = frequencyMhz in 2400..2499
+
+    val bandLabel: String
+        get() = when {
+            frequencyMhz in 2400..2499 -> "2.4 GHz"
+            frequencyMhz in 4900..5899 -> "5 GHz"
+            frequencyMhz >= 5925 -> "6 GHz"
+            else -> ""
+        }
+}
 
 /**
  * Monitors network interface state and Wi-Fi connectivity for auto-recovery (Milestone 14).
@@ -62,12 +78,16 @@ class NetworkMonitor(
                 val ip = resolveLocalWifiIp()
                 val caps = connectivityManager.getNetworkCapabilities(network)
                 val downstreamKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+                val (freqMhz, speedMbps, rssi) = readWifiRadioMetrics(caps)
 
-                log("Wi-Fi network available: IP=${ip ?: "Pending"}, downstream=${downstreamKbps / 1000} Mbps")
+                log("Wi-Fi network available: IP=${ip ?: "Pending"}, freq=${if (freqMhz > 0) "$freqMhz MHz" else "n/a"}, link=${if (speedMbps > 0) "$speedMbps Mbps" else "${downstreamKbps / 1000} Mbps"}")
                 _status.value = NetworkStatus(
                     isConnected = true,
                     ipAddress = ip,
                     linkDownstreamKbps = downstreamKbps,
+                    frequencyMhz = freqMhz,
+                    linkSpeedMbps = speedMbps,
+                    rssiDbm = rssi,
                     isWifi = true,
                     lastEvent = "Wi-Fi Connected (${ip ?: "Active"})"
                 )
@@ -97,9 +117,18 @@ class NetworkMonitor(
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 val downstreamKbps = networkCapabilities.linkDownstreamBandwidthKbps
-                if (downstreamKbps != _status.value.linkDownstreamKbps) {
-                    _status.value = _status.value.copy(
-                        linkDownstreamKbps = downstreamKbps
+                val (freqMhz, speedMbps, rssi) = readWifiRadioMetrics(networkCapabilities)
+                val current = _status.value
+                if (downstreamKbps != current.linkDownstreamKbps ||
+                    freqMhz != current.frequencyMhz ||
+                    speedMbps != current.linkSpeedMbps ||
+                    rssi != current.rssiDbm
+                ) {
+                    _status.value = current.copy(
+                        linkDownstreamKbps = downstreamKbps,
+                        frequencyMhz = freqMhz,
+                        linkSpeedMbps = speedMbps,
+                        rssiDbm = rssi
                     )
                 }
             }
@@ -112,14 +141,20 @@ class NetworkMonitor(
 
             // Initialize current status immediately
             val initialIp = resolveLocalWifiIp()
-            val hasActiveWifi = connectivityManager.activeNetwork != null
+            val activeNet = connectivityManager.activeNetwork
+            val initialCaps = activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
+            val (initFreq, initSpeed, initRssi) = readWifiRadioMetrics(initialCaps)
             _status.value = NetworkStatus(
-                isConnected = hasActiveWifi && initialIp != null,
+                isConnected = activeNet != null && initialIp != null,
                 ipAddress = initialIp,
+                linkDownstreamKbps = initialCaps?.linkDownstreamBandwidthKbps ?: 0,
+                frequencyMhz = initFreq,
+                linkSpeedMbps = initSpeed,
+                rssiDbm = initRssi,
                 isWifi = true,
                 lastEvent = if (initialIp != null) "Initial Wi-Fi ($initialIp)" else "Awaiting Wi-Fi"
             )
-            log("NetworkMonitor active. Current IP: ${initialIp ?: "None"}")
+            log("NetworkMonitor active. Current IP: ${initialIp ?: "None"}${if (initFreq > 0) " ($initFreq MHz)" else ""}")
         } catch (e: Exception) {
             log("Failed to register network callback: ${e.message}")
         }
@@ -133,6 +168,27 @@ class NetworkMonitor(
         networkCallback = null
         isMonitoring = false
         log("NetworkMonitor stopped")
+    }
+
+    private fun readWifiRadioMetrics(caps: NetworkCapabilities?): Triple<Int, Int, Int> {
+        return try {
+            val wifiInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                caps?.transportInfo as? WifiInfo
+            } else {
+                null
+            } ?: run {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                wm?.connectionInfo
+            }
+            if (wifiInfo != null && wifiInfo.frequency > 0) {
+                Triple(wifiInfo.frequency, wifiInfo.linkSpeed.coerceAtLeast(0), wifiInfo.rssi)
+            } else {
+                Triple(0, 0, 0)
+            }
+        } catch (_: Exception) {
+            Triple(0, 0, 0)
+        }
     }
 
     /**
@@ -195,14 +251,27 @@ class NetworkMonitor(
             return (ipv4ToInt(a) and mask) == (ipv4ToInt(b) and mask)
         }
 
+        internal fun isLikelyP2pDestination(destIp: String): Boolean {
+            val normalized = destIp.trim()
+            return normalized.startsWith("192.168.49.") || normalized.startsWith("192.168.137.")
+        }
+
         /**
-         * Resolves the local IPv4 address matching [destIp]'s CIDR subnet, or on a p2p interface.
+         * Resolves the local IPv4 address matching [destIp]'s CIDR subnet, or on a p2p interface
+         * when [preferP2p] is true or [destIp] looks like a P2P/hotspot address.
          * Returns null immediately for loopback destinations (`127.0.0.1`, `::1`) so loopback/ADB
          * sockets never get pinned to `p2p0` or `wlan0`.
          */
-        fun findLocalAddressForDestination(destIp: String): InetAddress? {
+        fun findLocalAddressForDestination(destIp: String, preferP2p: Boolean = false): InetAddress? {
+            return resolveLocalEndpointForDestination(destIp, preferP2p)?.first
+        }
+
+        private fun resolveLocalEndpointForDestination(
+            destIp: String,
+            preferP2p: Boolean = false
+        ): Pair<InetAddress, String>? {
             try {
-                if (destIp == "127.0.0.1" || destIp == "::1" || destIp.equals("localhost", ignoreCase = true)) {
+                if (isLoopbackTarget(destIp)) {
                     return null
                 }
                 val destAddr = try {
@@ -223,25 +292,101 @@ class NetworkMonitor(
                             val addr = ifAddr.address
                             if (addr is Inet4Address && !addr.isLoopbackAddress) {
                                 if (isInSameIpv4Subnet(destAddr, addr, ifAddr.networkPrefixLength)) {
-                                    return addr
+                                    return addr to iface.name
                                 }
                             }
                         }
                     }
                 }
 
-                for (iface in ifaces) {
-                    if (!iface.isUp || iface.isLoopback) continue
-                    if (iface.name.contains("p2p", ignoreCase = true)) {
-                        for (addr in iface.inetAddresses) {
-                            if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                                return addr
+                if (preferP2p || isLikelyP2pDestination(destIp)) {
+                    for (iface in ifaces) {
+                        if (!iface.isUp || iface.isLoopback) continue
+                        if (iface.name.contains("p2p", ignoreCase = true)) {
+                            for (addr in iface.inetAddresses) {
+                                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                    return addr to iface.name
+                                }
                             }
                         }
                     }
                 }
             } catch (_: Exception) {}
             return null
+        }
+
+        private fun isLoopbackTarget(host: String): Boolean {
+            val normalized = host.substringBefore("%").trim().lowercase()
+            return normalized == "127.0.0.1" || normalized == "::1" || normalized == "localhost"
+        }
+
+        /**
+         * Binds [socket] to the local IPv4 interface matching [destIp] and, when [context] is provided,
+         * binds its file descriptor to the corresponding Android [Network] (matching CIDR subnet or `p2p`
+         * interface) so multi-homed P2P connections are not misrouted over `wlan0`.
+         */
+        fun bindSocketToDestinationNetwork(
+            context: Context?,
+            socket: java.net.Socket,
+            destIp: String,
+            preferP2p: Boolean = false,
+            onLog: (String) -> Unit = {}
+        ) {
+            if (isLoopbackTarget(destIp)) return
+            val destAddr = try {
+                InetAddress.getByName(destIp)
+            } catch (_: Exception) {
+                null
+            }
+            if (destAddr?.isLoopbackAddress == true) return
+
+            val matchedLocal = resolveLocalEndpointForDestination(destIp, preferP2p)
+            if (matchedLocal != null) {
+                try {
+                    socket.bind(java.net.InetSocketAddress(matchedLocal.first, 0))
+                    onLog("Bound socket to local address ${matchedLocal.first.hostAddress} (${matchedLocal.second}) for $destIp")
+                } catch (e: Exception) {
+                    onLog("Notice: Local interface bind (${matchedLocal.second}): ${e.message}")
+                }
+            }
+
+            if (context == null) return
+            val isLocalP2p = matchedLocal?.second?.contains("p2p", ignoreCase = true) == true ||
+                (matchedLocal == null && (preferP2p || isLikelyP2pDestination(destIp)))
+            try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+                @Suppress("DEPRECATION")
+                val networks = cm.allNetworks
+
+                // Prefer a Network whose LinkProperties subnet explicitly matches destIp
+                if (destAddr is Inet4Address) {
+                    for (net in networks) {
+                        val lp = cm.getLinkProperties(net) ?: continue
+                        val matchesSubnet = lp.linkAddresses.any { linkAddr ->
+                            val addr = linkAddr.address
+                            addr is Inet4Address && !addr.isLoopbackAddress &&
+                                isInSameIpv4Subnet(destAddr, addr, linkAddr.prefixLength.toShort())
+                        }
+                        if (matchesSubnet) {
+                            net.bindSocket(socket)
+                            onLog("Bound socket to matching Android network (${lp.interfaceName ?: "net"}) for $destIp")
+                            return
+                        }
+                    }
+                }
+
+                // Fallback for P2P when LinkProperties subnet metadata is absent or interface is p2p*
+                if (isLocalP2p) {
+                    for (net in networks) {
+                        val lp = cm.getLinkProperties(net) ?: continue
+                        if (lp.interfaceName?.contains("p2p", ignoreCase = true) == true) {
+                            net.bindSocket(socket)
+                            onLog("Bound socket to P2P network (${lp.interfaceName})")
+                            return
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 

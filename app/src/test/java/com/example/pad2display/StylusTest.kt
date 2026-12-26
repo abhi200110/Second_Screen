@@ -195,5 +195,122 @@ class StylusTest {
         assertTrue(pointer.isBarrelSwitch)
         assertTrue(pointer.inRange)
     }
+
+    @Test
+    fun testStylusPalmStateMachineLiftingStylusWithPalmDown() {
+        val sm = com.example.pad2display.uibc.StylusPalmStateMachine()
+
+        val down = sm.onSingleStylusAction(com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_DOWN, pointerId = 7)
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.StylusDown(7), down)
+        assertEquals(7, sm.activeStylusPointerId)
+        assertTrue(sm.isDragging)
+
+        // Palm touches down (pointerId=2) -> must cancel any pending long press without clearing stylus
+        val palmDown = sm.onMultiOrTouchAction(
+            action = com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_POINTER_DOWN,
+            actionPointerId = 2,
+            actionIsStylus = false,
+            primaryPointerId = 7,
+            primaryIsStylus = true,
+            longPressEnabled = true
+        )
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.None, palmDown)
+        assertTrue(sm.cancelLongPressPending)
+        assertEquals(7, sm.activeStylusPointerId)
+
+        // Stylus lifts while palm stays on screen -> MUST emit StylusUp(7) and reset activeStylusPointerId
+        val stylusUp = sm.onMultiOrTouchAction(
+            action = com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_POINTER_UP,
+            actionPointerId = 7,
+            actionIsStylus = true,
+            primaryPointerId = 7,
+            primaryIsStylus = true,
+            longPressEnabled = true
+        )
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.StylusUp(7), stylusUp)
+        assertEquals(-1, sm.activeStylusPointerId)
+        assertTrue(!sm.isDragging)
+    }
+
+    @Test
+    fun testStylusPalmStateMachineCancelsFingerLongPressOnStylus() {
+        val sm = com.example.pad2display.uibc.StylusPalmStateMachine()
+
+        // Finger rests first -> schedules long press
+        val fingerDown = sm.onMultiOrTouchAction(
+            action = com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_DOWN,
+            actionPointerId = 1,
+            actionIsStylus = false,
+            primaryPointerId = 1,
+            primaryIsStylus = false,
+            longPressEnabled = true
+        )
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.ScheduleLongPress, fingerDown)
+
+        // Stylus touches down -> cancels long press & emits StylusDown
+        val stylusDown = sm.onMultiOrTouchAction(
+            action = com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_POINTER_DOWN,
+            actionPointerId = 9,
+            actionIsStylus = true,
+            primaryPointerId = 1,
+            primaryIsStylus = false,
+            longPressEnabled = true
+        )
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.StylusDown(9), stylusDown)
+        assertTrue(sm.cancelLongPressPending)
+        assertEquals(9, sm.activeStylusPointerId)
+
+        // Palm lifts -> must NOT emit StylusUp
+        val palmUp = sm.onMultiOrTouchAction(
+            action = com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_POINTER_UP,
+            actionPointerId = 1,
+            actionIsStylus = false,
+            primaryPointerId = 1,
+            primaryIsStylus = false,
+            longPressEnabled = true
+        )
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.None, palmUp)
+        assertEquals(9, sm.activeStylusPointerId)
+
+        // Stylus lifts -> emits StylusUp(9)
+        val stylusUp = sm.onSingleStylusAction(com.example.pad2display.uibc.StylusPalmStateMachine.ACTION_UP, pointerId = 9)
+        assertEquals(com.example.pad2display.uibc.StylusPalmAction.StylusUp(9), stylusUp)
+        assertEquals(-1, sm.activeStylusPointerId)
+    }
+
+    @Test
+    fun testTopEdgeRevealSwipeDetection() {
+        val topZone = 120f
+        val minSwipe = 60f
+
+        // Valid downward finger swipe from top edge reveals overlay pill
+        assertTrue(
+            com.example.pad2display.uibc.FullscreenOverlayGesture.isTopEdgeRevealSwipe(
+                downX = 1000f, downY = 20f, currentX = 1008f, currentY = 120f,
+                isFinger = true, topZonePx = topZone, minSwipeDownPx = minSwipe
+            )
+        )
+        // Stylus swipe from top edge must NOT reveal overlay pill
+        assertTrue(
+            !com.example.pad2display.uibc.FullscreenOverlayGesture.isTopEdgeRevealSwipe(
+                downX = 1000f, downY = 20f, currentX = 1000f, currentY = 150f,
+                isFinger = false, topZonePx = topZone, minSwipeDownPx = minSwipe
+            )
+        )
+        // Mid-screen finger swipe down must NOT reveal overlay pill
+        assertTrue(
+            !com.example.pad2display.uibc.FullscreenOverlayGesture.isTopEdgeRevealSwipe(
+                downX = 1000f, downY = 300f, currentX = 1000f, currentY = 460f,
+                isFinger = true, topZonePx = topZone, minSwipeDownPx = minSwipe
+            )
+        )
+        // Horizontal drag along top edge (e.g., Windows title bar) must NOT reveal overlay pill
+        assertTrue(
+            !com.example.pad2display.uibc.FullscreenOverlayGesture.isTopEdgeRevealSwipe(
+                downX = 500f, downY = 20f, currentX = 700f, currentY = 90f,
+                isFinger = true, topZonePx = topZone, minSwipeDownPx = minSwipe
+            )
+        )
+    }
 }
 

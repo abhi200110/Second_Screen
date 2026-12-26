@@ -45,11 +45,11 @@ import com.example.pad2display.ui.components.dimensionsLabel
 @Composable
 fun MainAppScaffold(
     service: SecondScreenService?,
+    modifier: Modifier = Modifier,
     isWfdBeaconActive: Boolean = false,
     isP2pDiscoveryActive: Boolean = false,
     onToggleDiscoverable: (Boolean) -> Unit = { service?.setDiscoverable(it) },
-    onMakeDiscoverable: () -> Unit = { service?.restartActiveMode(force = true) },
-    modifier: Modifier = Modifier
+    onMakeDiscoverable: () -> Unit = { service?.restartActiveMode(force = true) }
 ) {
     // Current navigation tab (Lovable 5 tabs: Overview, Session, Mirror, Diagnostics, Settings)
     var currentTab by rememberSaveable { mutableStateOf(NavTab.OVERVIEW) }
@@ -59,7 +59,6 @@ fun MainAppScaffold(
     var scaleMode by rememberSaveable { mutableStateOf(DisplayScaleMode.FIT) }
     var rotationLock by rememberSaveable { mutableStateOf(DisplayRotationLock.AUTO) }
     var playerBrightness by rememberSaveable { mutableStateOf<Float?>(null) }
-    var isTouchEnabled by rememberSaveable { mutableStateOf(true) }
     var keepScreenAwake by rememberSaveable { mutableStateOf(true) }
     var isDeveloperModeEnabled by rememberSaveable { mutableStateOf(BuildConfig.DEBUG) }
 
@@ -73,9 +72,9 @@ fun MainAppScaffold(
     val rtpStats = service?.rtpStats?.collectAsState()?.value ?: com.example.pad2display.media.RtpReceiverStats()
     val videoFormat = service?.videoFormat?.collectAsState()?.value
     val miceDiscoveryState = service?.miceDiscoveryState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceDiscoveryState()
-    val miceServerState = service?.miceServerState?.collectAsState()?.value ?: com.example.pad2display.mice.MiceServerState()
     val eventLogs = service?.eventLogs?.collectAsState()?.value ?: emptyList()
     val uibcState = service?.uibcManager?.state?.collectAsState()?.value ?: com.example.pad2display.uibc.UibcState()
+    val isTouchEnabled = uibcState.isTouchEnabled
     val streamFps = service?.renderFps?.collectAsState()?.value ?: 60
     val isAudioMuted = service?.isAudioMuted?.collectAsState()?.value ?: false
     val audioVolume = service?.audioVolume?.collectAsState()?.value ?: 1.0f
@@ -180,11 +179,13 @@ fun MainAppScaffold(
             onToggleAudioMute = { service?.setAudioMuted(!isAudioMuted) },
             scaleMode = scaleMode,
             streamFps = streamFps,
+            is24GhzWifi = networkStatus?.is24Ghz == true,
+            wifiFrequencyMhz = networkStatus?.frequencyMhz ?: 0,
             onSelectScaleMode = { scaleMode = it },
             onSelectLatencyProfile = { profile -> service?.setLatencyProfile(profile) },
             onSelectRotationLock = { lock -> rotationLock = lock },
             onBrightnessChanged = { value -> playerBrightness = value },
-            onToggleTouch = { isTouchEnabled = !isTouchEnabled },
+            onToggleTouch = { service?.setTouchEnabled(!isTouchEnabled) },
             onAttachSurface = { surface -> service?.attachSurface(surface) },
             onDetachSurface = { service?.detachSurface() },
             onResolutionChanged = { res -> service?.setResolutionPreference(res) },
@@ -276,6 +277,9 @@ fun MainAppScaffold(
                                     isP2pDiscoveryActive && rtspState.isRunning
                             },
                             isWfdBeaconActive = isWfdBeaconActive,
+                            wifiBandLabel = networkStatus?.bandLabel.orEmpty(),
+                            is24GhzWifi = networkStatus?.is24Ghz == true,
+                            wifiFrequencyMhz = networkStatus?.frequencyMhz ?: 0,
                             onSelectMode = { mode -> service?.setConnectionMode(mode) },
                             onToggleDiscoverable = onToggleDiscoverable,
                             onNavigateTab = { currentTab = it },
@@ -294,17 +298,14 @@ fun MainAppScaffold(
                             resolutionPreference = resolutionPreference,
                             scaleMode = scaleMode,
                             isTouchEnabled = isTouchEnabled,
-                            isAudioEnabled = !isAudioMuted,
                             isAudioMuted = isAudioMuted,
                             audioCodecInfo = audioCodecInfo,
-                            audioVolume = audioVolume,
                             onToggleAudioMute = { service?.setAudioMuted(it) },
-                            onSetAudioVolume = { service?.setAudioVolume(it) },
                             streamFps = streamFps,
                             keepScreenAwake = keepScreenAwake,
                             onToggleKeepScreenAwake = { keepScreenAwake = it },
                             onSelectScaleMode = { scaleMode = it },
-                            onToggleTouch = { isTouchEnabled = !isTouchEnabled },
+                            onToggleTouch = { service?.setTouchEnabled(!isTouchEnabled) },
                             onOpenFullscreen = { isFullscreenPlayerOpen = true },
                             onDisconnect = { service?.disconnectSession() },
                             onNavigateTab = { currentTab = it }
@@ -332,7 +333,6 @@ fun MainAppScaffold(
                             rtpStats = rtpStats,
                             videoFormat = videoFormat,
                             miceDiscoveryState = miceDiscoveryState,
-                            miceServerState = miceServerState,
                             uibcState = uibcState,
                             audioCodecInfo = audioCodecInfo,
                             audioPacketsReceived = audioPacketsReceived,
@@ -342,6 +342,9 @@ fun MainAppScaffold(
                             activeVideoCodec = activeVideoCodec,
                             networkIp = networkStatus?.ipAddress,
                             networkLinkSpeed = networkStatus?.linkDownstreamKbps ?: 0,
+                            networkFrequencyMhz = networkStatus?.frequencyMhz ?: 0,
+                            networkBandLabel = networkStatus?.bandLabel.orEmpty(),
+                            networkLinkSpeedMbps = networkStatus?.linkSpeedMbps ?: 0,
                             reconnectAttempts = reconnectAttempts,
                             streamFps = streamFps,
                             isWfdBeaconActive = isWfdBeaconActive,
@@ -352,7 +355,6 @@ fun MainAppScaffold(
                     }
                     NavTab.SETTINGS -> {
                         SettingsScreen(
-                            connectionMode = connectionMode,
                             resolutionPreference = resolutionPreference,
                             latencyProfile = latencyProfile,
                             scaleMode = scaleMode,
@@ -375,9 +377,7 @@ fun MainAppScaffold(
                                 if (!enabled && currentTab == NavTab.DIAGNOSTICS) {
                                     currentTab = NavTab.SETTINGS
                                 }
-                            },
-                            onOpenDeveloperScreen = { currentTab = NavTab.DIAGNOSTICS },
-                            onClearLogs = { service?.clearLogs() }
+                            }
                         )
                     }
                 }

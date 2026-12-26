@@ -586,7 +586,7 @@ class ProtocolTest {
 
             client.connectAsClient("127.0.0.1", mockSource.localPort, maxRetries = 5, retryDelayMs = 100)
             val deadline = System.currentTimeMillis() + 3000
-            while (!client.serverState.value.isConnected && System.currentTimeMillis() < deadline) {
+            while ((!client.serverState.value.isConnected || acceptedSockets.isEmpty()) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(25)
             }
             assertTrue("RTSP client must connect to loopback source", client.serverState.value.isConnected)
@@ -817,11 +817,18 @@ class ProtocolTest {
     fun testReleaseLogSanitizationRedactsSensitiveTokens() {
         val raw = "Connected Source='DESKTOP-MYPC' at 192.168.1.45:7236 / fe80::1a2b:3c4d%wlan0 ID=550e8400-e29b-41d4-a716-446655440000 Session ID: '1707142695'\nLine2"
         val sanitized = com.example.pad2display.service.SecondScreenService.sanitizeLogMessage(raw, isDebug = false)
+        assertFalse(sanitized.contains("DESKTOP-MYPC"))
         assertFalse(sanitized.contains("192.168.1.45"))
         assertFalse(sanitized.contains("fe80::1a2b:3c4d"))
         assertFalse(sanitized.contains("550e8400"))
         assertFalse(sanitized.contains("1707142695"))
         assertFalse(sanitized.contains("Line2"))
+
+        val unquoted = "SOURCE_READY from MY-LAPTOP (192.168.1.2:7236)"
+        val sanitizedUnquoted = com.example.pad2display.service.SecondScreenService.sanitizeLogMessage(unquoted, isDebug = false)
+        assertFalse(sanitizedUnquoted.contains("MY-LAPTOP"))
+        assertFalse(sanitizedUnquoted.contains("192.168.1.2"))
+        assertTrue(sanitizedUnquoted.contains("SOURCE_READY from <redacted>"))
     }
 
     @Test
@@ -1056,6 +1063,358 @@ class ProtocolTest {
             assertEquals(1, decoder.queuedFrameCountForTest)
         } finally {
             decoder.release()
+        }
+    }
+
+    @Test
+    fun testRtspClearsStaleExpectedPeerIpAllowsNewPeer() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        try {
+            server.expectedPeerIp = "10.250.250.1"
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            // Loopback peer is rejected while pinned to another IP
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 1500
+                sock.getOutputStream().write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                sock.getOutputStream().flush()
+                val n = try {
+                    sock.getInputStream().read(ByteArray(256))
+                } catch (_: Exception) {
+                    -1
+                }
+                assertEquals("Connection from non-pinned IP must be closed immediately", -1, n)
+            }
+
+            // Clearing expectedPeerIp allows loopback peer to connect cleanly
+            server.expectedPeerIp = null
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                sock.getOutputStream().write("OPTIONS * RTSP/1.0\r\nCSeq: 2\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                sock.getOutputStream().flush()
+                val line = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readLine()
+                assertTrue("Peer must be accepted after expectedPeerIp is cleared, got '$line'", line?.contains("200 OK") == true)
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testNetworkMonitorLikelyP2pDestination() {
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("192.168.49.1"))
+        assertTrue(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("192.168.137.1"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("192.168.0.10"))
+        assertFalse(com.example.pad2display.service.NetworkMonitor.isLikelyP2pDestination("10.0.0.5"))
+    }
+
+    @Test
+    fun testMiceServerStopImmediatelyClosesIdleClientSocket() {
+        val port = ServerSocket(0).use { it.localPort }
+        val miceServer = MiceServer(port = port, onSourceReady = { _, _, _ -> })
+        try {
+            miceServer.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!miceServer.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("MiceServer must be running", miceServer.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { client ->
+                client.soTimeout = 1000
+                val connDeadline = System.currentTimeMillis() + 2000
+                while (miceServer.serverState.value.connectedClientCount == 0 && System.currentTimeMillis() < connDeadline) {
+                    Thread.sleep(15)
+                }
+                assertEquals(1, miceServer.serverState.value.connectedClientCount)
+
+                val stopStart = System.currentTimeMillis()
+                miceServer.stop()
+
+                val readResult = try {
+                    client.getInputStream().read()
+                } catch (_: java.net.SocketException) {
+                    -1
+                }
+                val elapsedMs = System.currentTimeMillis() - stopStart
+                assertEquals("Idle client socket must reach EOF/reset when MiceServer.stop() runs", -1, readResult)
+                assertTrue("MiceServer.stop() must close idle client immediately (<500ms), took ${elapsedMs}ms", elapsedMs < 500)
+            }
+        } finally {
+            miceServer.release()
+        }
+    }
+
+    @Test
+    fun testRtspUibcDoesNotNegotiateWhenAllCategoriesCleared() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        var negotiated = false
+        val disabledLatch = CountDownLatch(1)
+        server.onUibcNegotiated = { _, _ -> negotiated = true }
+        server.onUibcDisabled = { disabledLatch.countDown() }
+
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("RtspServer must be running", server.serverState.value.isRunning)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val body = "wfd_uibc_capability: input_category_list=none;generic_cap_list=none;hidc_cap_list=none;port=50000\r\n" +
+                    "wfd_uibc_setting: enable\r\n"
+                val bodyBytes = body.toByteArray(StandardCharsets.UTF_8)
+                val out = sock.getOutputStream()
+                out.write(
+                    ("SET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${bodyBytes.size}\r\n\r\n")
+                        .toByteArray(StandardCharsets.UTF_8)
+                )
+                out.write(bodyBytes)
+                out.flush()
+
+                val status = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readLine()
+                assertTrue("Expected 200 OK response, got '$status'", status?.contains("200 OK") == true)
+                assertTrue("onUibcDisabled must fire when both categories are cleared", disabledLatch.await(2, TimeUnit.SECONDS))
+                assertFalse("onUibcNegotiated must NOT fire when both categories are false", negotiated)
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun testRtpReceiverTracksLossOutOfOrderAndRollover() {
+        val port = DatagramSocket(0).use { it.localPort }
+        val receiver = RtpReceiver(port = port)
+        val delivered = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        receiver.expectedSenderIp = "127.0.0.1"
+        receiver.onDataPacket = { _, _, len -> delivered.add(len) }
+
+        fun sendSeq(udp: DatagramSocket, seq: Int) {
+            val pkt = ByteArray(12 + 188)
+            pkt[0] = 0x80.toByte()
+            pkt[1] = 33.toByte()
+            pkt[2] = ((seq ushr 8) and 0xFF).toByte()
+            pkt[3] = (seq and 0xFF).toByte()
+            udp.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("127.0.0.1"), port))
+        }
+
+        try {
+            receiver.start()
+            val deadline = System.currentTimeMillis() + 3000
+            while (!receiver.stats.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            DatagramSocket().use { udp ->
+                sendSeq(udp, 65534)
+                sendSeq(udp, 1) // Rollover gap: missed 65535 and 0 -> 2 lost
+                sendSeq(udp, 0) // Out-of-order (delta > 32767)
+                sendSeq(udp, 1) // Duplicate of highest seq -> dropped
+                val rxDeadline = System.currentTimeMillis() + 2000
+                while (delivered.size < 3 && System.currentTimeMillis() < rxDeadline) Thread.sleep(20)
+                // Wait >1s so next packet triggers the stats window flush
+                Thread.sleep(1050)
+                sendSeq(udp, 2)
+                val statsDeadline = System.currentTimeMillis() + 2000
+                while (receiver.stats.value.packetsReceived < 4 && System.currentTimeMillis() < statsDeadline) Thread.sleep(25)
+            }
+
+            assertEquals(4, receiver.stats.value.packetsReceived)
+            // Seq 0 arrived late (out-of-order) and recovered 1 of the 2 skipped packets; only 65535 remains lost
+            assertEquals(1L, receiver.stats.value.packetsLost)
+            assertEquals(1L, receiver.stats.value.packetsOutOfOrder)
+        } finally {
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun testRtpSequenceTrackerRecoveryDuplicatesAndWraparound() {
+        val tracker = com.example.pad2display.media.RtpSequenceTracker()
+        assertTrue(tracker.record(65533))
+        // Jump across 16-bit wraparound: skip 65534, 65535, 0 -> 3 lost
+        assertTrue(tracker.record(1))
+        assertEquals(3L, tracker.totalLost)
+        assertEquals(0L, tracker.totalOutOfOrder)
+
+        // Late arrivals recover loss count accurately
+        assertTrue(tracker.record(65535))
+        assertEquals(2L, tracker.totalLost)
+        assertEquals(1L, tracker.totalOutOfOrder)
+        // Duplicate of recovered packet is dropped
+        assertFalse(tracker.record(65535))
+        assertEquals(2L, tracker.totalLost)
+        assertEquals(1L, tracker.totalOutOfOrder)
+
+        assertTrue(tracker.record(0))
+        assertEquals(1L, tracker.totalLost)
+        assertEquals(2L, tracker.totalOutOfOrder)
+
+        // Duplicate of highest seq is dropped
+        assertFalse(tracker.record(1))
+        // Large gap (>= 64) records full loss count and resets window safely
+        assertTrue(tracker.record(101))
+        assertEquals(1L + 99L, tracker.totalLost)
+    }
+
+    @Test
+    fun testTsDemuxerFlushOnMarkerOptIn() {
+        val emitted = mutableListOf<Int>()
+        val demuxer = TsDemuxer(onVideoAccessUnit = { _, len, _ -> emitted.add(len) })
+
+        fun buildVideoTsPacket(pid: Int, pusi: Boolean, cc: Int, payload: ByteArray): ByteArray {
+            val pkt = ByteArray(188) { 0xFF.toByte() }
+            pkt[0] = 0x47
+            pkt[1] = (((if (pusi) 1 else 0) shl 6) or ((pid ushr 8) and 0x1F)).toByte()
+            pkt[2] = (pid and 0xFF).toByte()
+            pkt[3] = (0x10 or (cc and 0x0F)).toByte()
+            System.arraycopy(payload, 0, pkt, 4, payload.size.coerceAtMost(184))
+            return pkt
+        }
+
+        // PES start code + video streamId 0xE0 + 0 hdr data len + 4-byte NAL
+        val pes = byteArrayOf(0x00, 0x00, 0x01, 0xE0.toByte(), 0x00, 0x00, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x65)
+        val ts1 = buildVideoTsPacket(pid = 0x1011, pusi = true, cc = 0, payload = pes)
+
+        // Default flushOnMarker == false waits for next PUSI
+        assertFalse(demuxer.flushOnMarker)
+        demuxer.processRtpPayload(ts1, 0, ts1.size, markerBit = true)
+        assertTrue("Default mode must not flush on RTP marker bit", emitted.isEmpty())
+
+        // Opt-in flushOnMarker == true flushes immediately on markerBit == true
+        demuxer.flushOnMarker = true
+        val ts2 = buildVideoTsPacket(pid = 0x1011, pusi = true, cc = 1, payload = pes)
+        demuxer.processRtpPayload(ts2, 0, ts2.size, markerBit = true)
+        assertEquals("Opt-in mode should flush prior frame on PUSI and current frame on M=1", 2, emitted.size)
+    }
+
+    @Test
+    fun testVideoDecoderOverflowPreservesQueuedIdr() {
+        val decoder = VideoDecoder()
+        var keyframeRequests = 0
+        decoder.onRequestKeyframe = { keyframeRequests++ }
+        try {
+            decoder.setLatencyProfile(com.example.pad2display.media.LatencyProfile.ULTRA_LOW_LATENCY) // cap = 4
+            val pFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x41, 0x9A.toByte(), 0x22)
+            val idrFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte(), 0x84.toByte())
+
+            // Queue IDR followed by 3 P-frames (hits cap = 4)
+            decoder.decodeAccessUnit(idrFrame, idrFrame.size, 0L)
+            for (i in 1..3) {
+                decoder.decodeAccessUnit(pFrame, pFrame.size, i * 16_666L)
+            }
+            assertEquals(4, decoder.queuedFrameCountForTest)
+
+            // IDR is at index 0 -> Wi-Fi arrival burst absorbs past cap (4) up to burstCap (16)
+            // without locking awaitingKeyframe, logging spam, or requesting another IDR!
+            decoder.decodeAccessUnit(pFrame, pFrame.size, 4 * 16_666L)
+            decoder.decodeAccessUnit(pFrame, pFrame.size, 5 * 16_666L)
+            assertFalse("Queued IDR must prevent locking awaitingKeyframe", decoder.isAwaitingKeyframeForTest)
+            assertEquals(0, keyframeRequests)
+            assertEquals(6, decoder.queuedFrameCountForTest)
+
+            // Queue a fresh IDR (clears old backlog) and verify normal reset
+            decoder.decodeAccessUnit(idrFrame, idrFrame.size, 6 * 16_666L)
+            assertEquals(1, decoder.queuedFrameCountForTest)
+            assertEquals(0, keyframeRequests)
+        } finally {
+            decoder.release()
+        }
+    }
+
+    @Test
+    fun testRtspHevcCapabilityGatedByHardwareSupport() {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port)
+        server.isHevcSupported = { false }
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val body = "microsoft_video_codecs\r\nmicrosoft_max_bitrate\r\n"
+                val req = "GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 3\r\nContent-Length: ${body.length}\r\n\r\n$body"
+                sock.getOutputStream().write(req.toByteArray(StandardCharsets.UTF_8))
+                sock.getOutputStream().flush()
+                val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+                val sb = StringBuilder()
+                var contentLength = 0
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    sb.append(line).append("\r\n")
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
+                    }
+                }
+                if (contentLength > 0) {
+                    val buf = CharArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = reader.read(buf, read, contentLength - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    sb.append(buf, 0, read)
+                }
+                val raw = sb.toString()
+                assertFalse("Must not advertise HEVC when hardware decoder unavailable", raw.contains("microsoft_video_codecs:"))
+                assertTrue("Other MS-WFDPE fields remain intact", raw.contains("microsoft_max_bitrate:"))
+            }
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test
+    fun test24GhzBitrateCapAndPad2LevelMaskAndCodecKeyGate() {
+        // PAD2_3K_NATIVE must advertise H.264 Levels 3.1..4.2 (0x1f) matching FHD/WUXGA
+        val tokens3k = ResolutionPreference.PAD2_3K_NATIVE.wfdVideoFormats.substringAfter(":").trim().split(" ")
+        assertTrue("PAD2_3K_NATIVE must advertise Level 4.2 bit (0x10)", (tokens3k[3].toInt(16) and 0x10) != 0)
+
+        // NetworkStatus band classification
+        assertTrue(com.example.pad2display.service.NetworkStatus(frequencyMhz = 2412).is24Ghz)
+        assertEquals("2.4 GHz", com.example.pad2display.service.NetworkStatus(frequencyMhz = 2412).bandLabel)
+        assertFalse(com.example.pad2display.service.NetworkStatus(frequencyMhz = 5180).is24Ghz)
+        assertEquals("5 GHz", com.example.pad2display.service.NetworkStatus(frequencyMhz = 5180).bandLabel)
+
+        val port = ServerSocket(0).use { it.localPort }
+        val server = RtspServer(defaultPort = port).apply {
+            latencyProfile = com.example.pad2display.media.LatencyProfile.QUALITY // 50 Mbps on 5 GHz
+            is24GhzNetwork = { true } // capped to 12 Mbps on 2.4 GHz
+        }
+        try {
+            server.start(port)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!server.serverState.value.isRunning && System.currentTimeMillis() < deadline) Thread.sleep(20)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3000
+                // Request microsoft_max_bitrate WITHOUT microsoft_video_codecs
+                val body = "microsoft_max_bitrate\r\n"
+                val out = sock.getOutputStream()
+                out.write(
+                    ("GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0\r\nCSeq: 1\r\nContent-Length: ${body.length}\r\n\r\n$body")
+                        .toByteArray(StandardCharsets.UTF_8)
+                )
+                out.flush()
+                val reader = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+                val full = buildString {
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        appendLine(line)
+                        if (line.contains("microsoft_max_bitrate")) break
+                    }
+                }
+                assertTrue("2.4 GHz must cap max bitrate to 12000 kbps, got:\n$full", full.contains("microsoft_max_bitrate: 12000"))
+                assertFalse("Must not emit microsoft_video_codecs when not queried, got:\n$full", full.contains("microsoft_video_codecs"))
+            }
+        } finally {
+            server.release()
         }
     }
 }

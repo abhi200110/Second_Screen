@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "MiceDiscoveryService"
 const val MICE_TCP_PORT = 7250
@@ -65,8 +66,7 @@ class MiceDiscoveryService(
 
     private var displayRegistrationListener: NsdManager.RegistrationListener? = null
     private var miracastRegistrationListener: NsdManager.RegistrationListener? = null
-    @Volatile
-    private var pendingUnregisterCount = 0
+    private val pendingUnregisterCount = AtomicInteger(0)
     @Volatile
     private var unregisterCompleted: CompletableDeferred<Unit>? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -77,15 +77,28 @@ class MiceDiscoveryService(
      * registration and re-advertising _display._tcp and _miracast._tcp once unregistration finishes.
      */
     fun restartAdvertising(deviceName: String = "OnePlus Pad 2") {
-        val waitDeferred = stopAdvertisingInternal()
-        restartJob = scope.launch {
-            if (waitDeferred != null) {
-                withTimeoutOrNull(600) { waitDeferred.await() }
-            }
-            if (isActive) {
-                startAdvertising(deviceName)
+        synchronized(this) {
+            val waitDeferred = stopAdvertisingInternal()
+            restartJob = scope.launch {
+                val myJob = coroutineContext[Job]
+                if (waitDeferred != null) {
+                    withTimeoutOrNull(600) { waitDeferred.await() }
+                }
+                if (isActive) {
+                    startAdvertisingIfCurrent(deviceName, myJob)
+                }
             }
         }
+    }
+
+    @Synchronized
+    private fun startAdvertisingIfCurrent(deviceName: String, callerJob: Job?) {
+        if (callerJob == null || restartJob !== callerJob || !callerJob.isActive) {
+            log("Skipped mDNS restart because advertising was stopped or superseded")
+            return
+        }
+        restartJob = null
+        startAdvertising(deviceName)
     }
 
     @Synchronized
@@ -237,7 +250,7 @@ class MiceDiscoveryService(
         }
         miracastRegistrationListener = null
 
-        pendingUnregisterCount = count
+        pendingUnregisterCount.set(count)
         if (count <= 0) {
             deferred.complete(Unit)
             unregisterCompleted = null
@@ -286,7 +299,9 @@ class MiceDiscoveryService(
         override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
             log("mDNS service unregistered: ${serviceInfo.serviceName}.$serviceType")
             onStatusChanged(false)
-            if (pendingUnregisterCount > 0 && --pendingUnregisterCount <= 0) {
+            val remaining = pendingUnregisterCount.decrementAndGet()
+            if (remaining <= 0) {
+                if (remaining < 0) pendingUnregisterCount.compareAndSet(remaining, 0)
                 unregisterCompleted?.complete(Unit)
                 unregisterCompleted = null
             }
@@ -295,7 +310,9 @@ class MiceDiscoveryService(
         override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
             log("mDNS service unregistration failed for $serviceType (error code: $errorCode)")
             onStatusChanged(false)
-            if (pendingUnregisterCount > 0 && --pendingUnregisterCount <= 0) {
+            val remaining = pendingUnregisterCount.decrementAndGet()
+            if (remaining <= 0) {
+                if (remaining < 0) pendingUnregisterCount.compareAndSet(remaining, 0)
                 unregisterCompleted?.complete(Unit)
                 unregisterCompleted = null
             }

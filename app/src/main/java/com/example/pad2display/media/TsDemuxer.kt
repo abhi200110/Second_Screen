@@ -29,6 +29,13 @@ class TsDemuxer(
     var isVideoHevc: Boolean = false
         private set
     var onVideoCodecChanged: ((isHevc: Boolean) -> Unit)? = null
+    /**
+     * Opt-in RTP Marker-bit (M=1) access-unit flush. Defaults to false because RFC 2250
+     * PT=33 MPEG-TS streams do not guarantee M=1 marks end-of-frame on all Windows sources;
+     * enable only after confirming sender behavior on packet capture.
+     */
+    @Volatile
+    var flushOnMarker: Boolean = false
 
     private val videoBuffer = ByteArrayOutputStream(256 * 1024)
     private val audioBuffer = ByteArrayOutputStream(8 * 1024)
@@ -72,6 +79,11 @@ class TsDemuxer(
      */
     @Synchronized
     fun processRtpPayload(payload: ByteArray, offset: Int, length: Int) {
+        processRtpPayload(payload, offset, length, markerBit = false)
+    }
+
+    @Synchronized
+    fun processRtpPayload(payload: ByteArray, offset: Int, length: Int, markerBit: Boolean) {
         if (offset < 0 || length < 0 || offset + length > payload.size) {
             return
         }
@@ -87,6 +99,10 @@ class TsDemuxer(
 
             parseTsPacket(payload, pos)
             pos += 188
+        }
+
+        if (flushOnMarker && markerBit && !discardingOversizedVideo) {
+            flushVideoFrame()
         }
     }
 

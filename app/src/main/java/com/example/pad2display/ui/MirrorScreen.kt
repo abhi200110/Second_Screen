@@ -70,14 +70,14 @@ fun MirrorScreen(
     connectionState: ConnectionState,
     videoFormat: VideoFormatInfo?,
     scaleMode: DisplayScaleMode,
+    modifier: Modifier = Modifier,
     streamFps: Int = 60,
     onAttachSurface: (Surface) -> Unit = {},
     onDetachSurface: () -> Unit = {},
     onSelectScaleMode: (DisplayScaleMode) -> Unit = {},
     onOpenFullscreen: () -> Unit = {},
     onDisconnect: () -> Unit = {},
-    onNavigateTab: (NavTab) -> Unit = {},
-    modifier: Modifier = Modifier
+    onNavigateTab: (NavTab) -> Unit = {}
 ) {
     val isStreaming = connectionState == ConnectionState.STREAMING
     var showControls by remember { mutableStateOf(false) }

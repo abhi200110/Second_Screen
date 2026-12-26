@@ -26,13 +26,5 @@ enum class NavTab(
     SESSION("Session", Icons.Filled.Cable, Icons.Outlined.Cable),
     MIRROR("Mirror", Icons.Filled.Tv, Icons.Outlined.Tv),
     DIAGNOSTICS("Diagnostics", Icons.Filled.Speed, Icons.Outlined.Speed),
-    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings);
-
-    companion object {
-        // Compatibility aliases for previous enum entries
-        val HOME = OVERVIEW
-        val DISPLAY = SESSION
-        val AUDIO = SESSION
-        val INPUT = SESSION
-    }
+    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 }

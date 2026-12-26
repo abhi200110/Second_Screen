@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,7 +31,6 @@ import androidx.compose.ui.unit.sp
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.LatencyProfile
 import com.example.pad2display.media.ResolutionPreference
-import com.example.pad2display.service.MirrorConnectionMode
 import com.example.pad2display.ui.components.LovableLabel
 import com.example.pad2display.ui.components.LovablePanel
 import com.example.pad2display.ui.components.LovableSegmentedControl
@@ -41,7 +41,7 @@ import com.example.pad2display.ui.components.LovableToggle
  */
 @Composable
 fun SettingsScreen(
-    connectionMode: MirrorConnectionMode,
+    modifier: Modifier = Modifier,
     resolutionPreference: ResolutionPreference = ResolutionPreference.FHD_1080P,
     latencyProfile: LatencyProfile = LatencyProfile.BALANCED,
     scaleMode: DisplayScaleMode = DisplayScaleMode.FIT,
@@ -59,10 +59,7 @@ fun SettingsScreen(
     onToggleDoubleTapStabilizer: (Boolean) -> Unit = {},
     onToggleLongPressRightClick: (Boolean) -> Unit = {},
     onToggleAudioMuted: (Boolean) -> Unit = {},
-    onToggleDeveloperMode: (Boolean) -> Unit = {},
-    onOpenDeveloperScreen: () -> Unit = {},
-    onClearLogs: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onToggleDeveloperMode: (Boolean) -> Unit = {}
 ) {
     val selectedAudioRouting = if (isAudioMuted) "Mute" else "Speaker"
 
@@ -183,10 +180,11 @@ private fun SettingsAppearancePanel(modifier: Modifier = Modifier) {
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.height(10.dp))
+            val context = LocalContext.current
             LovableSegmentedControl(
                 options = listOf(AppThemeMode.LIGHT, AppThemeMode.DARK, AppThemeMode.SYSTEM),
                 selectedOption = ThemeState.themeMode,
-                onOptionSelected = { ThemeState.themeMode = it },
+                onOptionSelected = { ThemeState.updateThemeMode(it, context) },
                 labelProvider = { mode ->
                     when (mode) {
                         AppThemeMode.LIGHT -> "Light"

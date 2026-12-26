@@ -1,7 +1,6 @@
 package com.example.pad2display.rtsp
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.util.Log
 import com.example.pad2display.BuildConfig
 import com.example.pad2display.media.DEFAULT_RTP_PORT
@@ -98,6 +97,12 @@ class RtspServer(
     @Volatile
     private var negotiatedUibcPort: Int? = null
     @Volatile
+    private var uibcSettingEnabled = false
+    @Volatile
+    private var uibcUseHidc = true
+    @Volatile
+    private var uibcUseGeneric = false
+    @Volatile
     private var teardownReceived = false
 
     companion object {
@@ -110,6 +115,7 @@ class RtspServer(
      * UIBC callbacks triggered when Source enables or disables the User Input Back Channel.
      */
     var onUibcNegotiated: ((remoteIp: String, port: Int) -> Unit)? = null
+    var onUibcCategoriesSelected: ((useHidc: Boolean, useGeneric: Boolean) -> Unit)? = null
     var onUibcDisabled: (() -> Unit)? = null
 
     /**
@@ -137,16 +143,19 @@ class RtspServer(
         activeSocket = null
     }
 
+    var is24GhzNetwork: () -> Boolean = { false }
+    var isHevcSupported: () -> Boolean = { true }
+
     /**
      * Request an immediate IDR Keyframe from Windows Source (wfd_idr_request).
-     * Commands Windows NVENC/QuickSync/AMF hardware encoder to generate a fresh I-frame
-     * with parameter sets (SPS/PPS) to instantly recover video decoding without delay.
+     * Rate-limited to 2000 ms (unless [force] is true) so constrained 2.4 GHz links
+     * do not thrash encoder rate control and crush video sharpness.
      */
     @Synchronized
-    fun requestIdrFrame() {
+    fun requestIdrFrame(force: Boolean = false) {
         val writer = activeWriter ?: return
         val now = System.currentTimeMillis()
-        if (now - lastIdrRequestTimeMs < 350L) {
+        if (!force && now - lastIdrRequestTimeMs < 2000L) {
             return
         }
         lastIdrRequestTimeMs = now
@@ -310,6 +319,7 @@ class RtspServer(
                     val previous = activeSocket
                     val prevSession = sessionJob
                     activeSocket = clientSocket
+                    activeRemoteIp = peerHost ?: "127.0.0.1"
                     if (previous != null && previous !== clientSocket) {
                         try {
                             previous.close()
@@ -357,7 +367,13 @@ class RtspServer(
      * Automatically binds socket to the local P2P interface IP to enforce correct kernel routing.
      */
     @Synchronized
-    fun connectAsClient(sourceIp: String, sourceRtspPort: Int, maxRetries: Int = 45, retryDelayMs: Long = 1000) {
+    fun connectAsClient(
+        sourceIp: String,
+        sourceRtspPort: Int,
+        maxRetries: Int = 45,
+        retryDelayMs: Long = 1000,
+        preferP2p: Boolean = false
+    ) {
         val targetAddress = "$sourceIp:$sourceRtspPort"
         if (_engineState.value.mode == "CLIENT" && isSameEndpoint(_engineState.value.remoteAddress, sourceIp, sourceRtspPort)) {
             if (_engineState.value.isConnected && activeSocket?.isConnected == true && activeSocket?.isClosed == false) {
@@ -399,37 +415,12 @@ class RtspServer(
                     s.tcpNoDelay = true
                     s.reuseAddress = true
 
-                    // 1. Enforce local P2P interface routing:
-                    // Find the local IPv4 address matching the destination subnet or on the p2p interface
-                    val localP2pAddr = NetworkMonitor.findLocalAddressForDestination(sourceIp)
-                    if (localP2pAddr != null) {
-                        try {
-                            s.bind(InetSocketAddress(localP2pAddr, 0))
-                            log("Bound RTSP client socket to local P2P address ${localP2pAddr.hostAddress}")
-                        } catch (e: Exception) {
-                            log("Notice: Local P2P address bind: ${e.message}")
-                        }
-                    } else {
-                        log("Waiting for P2P DHCP IP lease on p2p interface (attempt $attempt/$maxRetries)...")
+                    // Enforce local interface and Android Network routing (for multi-homed P2P vs wlan0)
+                    NetworkMonitor.bindSocketToDestinationNetwork(context, s, sourceIp, preferP2p = preferP2p) { msg ->
+                        log(msg)
                     }
 
-                    // 2. Also bind to P2P Network via ConnectivityManager if available
-                    context?.let { ctx ->
-                        try {
-                            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                            // Synchronous P2P network lookup remains required across API 26-30 during retry loop
-                            @Suppress("DEPRECATION")
-                            cm?.allNetworks?.forEach { net ->
-                                val lp = cm.getLinkProperties(net)
-                                if (lp?.interfaceName?.contains("p2p") == true) {
-                                    net.bindSocket(s)
-                                    log("Bound RTSP client socket to P2P network (${lp.interfaceName})")
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }
-
-                    // 3. Connect with 2000ms timeout
+                    // Connect with 2000ms timeout
                     s.connect(InetSocketAddress(sourceIp, sourceRtspPort), 2000)
                     socket = s
                     activeSocket = s
@@ -498,6 +489,9 @@ class RtspServer(
         currentSessionId = ""
         currentPresentationUrl = ""
         negotiatedUibcPort = null
+        uibcSettingEnabled = false
+        uibcUseHidc = true
+        uibcUseGeneric = false
         onStreamStopped()
         log("RTSP Engine stopped")
     }
@@ -547,6 +541,9 @@ class RtspServer(
         currentSessionId = ""
         currentPresentationUrl = ""
         negotiatedUibcPort = null
+        uibcSettingEnabled = false
+        uibcUseHidc = true
+        uibcUseGeneric = false
         teardownReceived = false
         lastM6CSeq = -1
         lastM7CSeq = -1
@@ -663,6 +660,9 @@ class RtspServer(
                 keepAliveJob?.cancel()
                 keepAliveJob = null
                 negotiatedUibcPort = null
+                uibcSettingEnabled = false
+                uibcUseHidc = true
+                uibcUseGeneric = false
                 currentSessionId = ""
                 currentPresentationUrl = ""
                 activeWriter = null
@@ -791,26 +791,68 @@ class RtspServer(
                 // Stage 6 / M4 or M14: User Input Back Channel (UIBC) negotiation
                 if (body.contains("wfd_uibc", ignoreCase = true)) {
                     log(">>> Received UIBC parameter in SET_PARAMETER:\n${body.trim()}")
-                    val portMatch = Regex("port=(\\d+)", RegexOption.IGNORE_CASE).find(body)
-                    if (portMatch != null) {
-                        val candidatePort = portMatch.groupValues[1].toIntOrNull()
-                        if (candidatePort != null && candidatePort in 1..65535) {
-                            negotiatedUibcPort = candidatePort
-                            log(">>> Detected UIBC port in SET_PARAMETER: $negotiatedUibcPort")
+                    val catMatch = Regex("input_category_list=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
+                    if (catMatch != null) {
+                        val rawCat = catMatch.groupValues[1].trim()
+                        if (rawCat.equals("none", ignoreCase = true)) {
+                            uibcUseHidc = false
+                            uibcUseGeneric = false
                         } else {
-                            log("Ignored out-of-range UIBC port in SET_PARAMETER: $candidatePort")
+                            val cats = rawCat
+                                .split(",")
+                                .map { it.trim().uppercase() }
+                                .filter { it.isNotEmpty() && it != "NONE" }
+                            if (cats.isNotEmpty()) {
+                                uibcUseHidc = "HIDC" in cats
+                                uibcUseGeneric = "GENERIC" in cats
+                            }
                         }
                     }
+                    val genericCapMatch = Regex("generic_cap_list=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
+                    if (genericCapMatch != null && genericCapMatch.groupValues[1].trim().equals("none", ignoreCase = true)) {
+                        uibcUseGeneric = false
+                    }
+                    val hidcCapMatch = Regex("hidc_cap_list=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
+                    if (hidcCapMatch != null && hidcCapMatch.groupValues[1].trim().equals("none", ignoreCase = true)) {
+                        uibcUseHidc = false
+                    }
+
+                    val portMatch = Regex("port=([^;\\r\\n]+)", RegexOption.IGNORE_CASE).find(body)
+                    if (portMatch != null) {
+                        val rawPort = portMatch.groupValues[1].trim()
+                        if (rawPort.equals("none", ignoreCase = true)) {
+                            negotiatedUibcPort = null
+                        } else {
+                            val candidatePort = rawPort.toIntOrNull()
+                            if (candidatePort != null && candidatePort in 1..65535) {
+                                negotiatedUibcPort = candidatePort
+                                log(">>> Detected UIBC port in SET_PARAMETER: $negotiatedUibcPort")
+                            } else {
+                                log("Ignored out-of-range UIBC port in SET_PARAMETER: $rawPort")
+                            }
+                        }
+                    }
+
                     val isEnable = Regex("wfd_uibc_setting:\\s*enable", RegexOption.IGNORE_CASE).containsMatchIn(body)
                     val isDisable = Regex("wfd_uibc_setting:\\s*disable", RegexOption.IGNORE_CASE).containsMatchIn(body)
+                    if (isEnable) {
+                        uibcSettingEnabled = true
+                    } else if (isDisable) {
+                        uibcSettingEnabled = false
+                    }
 
                     val targetPort = negotiatedUibcPort
-                    if (isEnable && targetPort != null && targetPort in 1..65535) {
-                        log(">>> UIBC Enabled by Source on port $targetPort! Triggering UIBC connection to $remoteIp:$targetPort...")
-                        onUibcNegotiated?.invoke(remoteIp, targetPort)
-                    } else if (isDisable) {
+                    val hasActiveCategory = uibcUseHidc || uibcUseGeneric
+                    if (isDisable) {
                         log(">>> UIBC Disabled by Source")
                         onUibcDisabled?.invoke()
+                    } else if (!hasActiveCategory) {
+                        log(">>> UIBC has no active input categories (HIDC=false, GENERIC=false); disabling UIBC")
+                        onUibcDisabled?.invoke()
+                    } else if (uibcSettingEnabled && targetPort != null && targetPort in 1..65535) {
+                        log(">>> UIBC Enabled by Source on port $targetPort (HIDC=$uibcUseHidc, GENERIC=$uibcUseGeneric)! Triggering UIBC connection to $remoteIp:$targetPort...")
+                        onUibcCategoriesSelected?.invoke(uibcUseHidc, uibcUseGeneric)
+                        onUibcNegotiated?.invoke(remoteIp, targetPort)
                     }
                 }
 
@@ -938,11 +980,19 @@ class RtspServer(
             onStreamStarted(remoteIp, activePort)
             startKeepAlive()
 
-            // Post-PLAY: Re-verify and trigger UIBC connection if port was negotiated
-            negotiatedUibcPort?.let { port ->
-                if (port > 0) {
-                    log(">>> Post-PLAY: Ensuring UIBC connection active to $remoteIp:$port...")
-                    onUibcNegotiated?.invoke(remoteIp, port)
+            // Post-PLAY: Re-verify and trigger UIBC connection if enabled and port was negotiated
+            if (uibcSettingEnabled) {
+                negotiatedUibcPort?.let { port ->
+                    if (port > 0) {
+                        if (uibcUseHidc || uibcUseGeneric) {
+                            log(">>> Post-PLAY: Ensuring UIBC connection active to $remoteIp:$port...")
+                            onUibcCategoriesSelected?.invoke(uibcUseHidc, uibcUseGeneric)
+                            onUibcNegotiated?.invoke(remoteIp, port)
+                        } else {
+                            log(">>> Post-PLAY: Skipping UIBC connection (HIDC=false, GENERIC=false)")
+                            onUibcDisabled?.invoke()
+                        }
+                    }
                 }
             }
             return true
@@ -1030,7 +1080,7 @@ class RtspServer(
             // Port1 MUST be 0 per AOSP WifiDisplaySource.cpp:800!
             append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast $rtpPort 0 mode=play\r\n")
             append("wfd_content_protection: none\r\n")
-            append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, MultiTouch/USB, Gesture/USB, RemoteControl/USB;port=none\r\n")
+            append("wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse, SingleTouch, MultiTouch;hidc_cap_list=Keyboard/USB, Mouse/USB, SingleTouch/USB, MultiTouch/USB;port=none\r\n")
             append("wfd_connector_type: 05\r\n")
             append("wfd_standby_resume_capability: none\r\n")
 
@@ -1045,13 +1095,20 @@ class RtspServer(
             if (requestBody.contains("microsoft", ignoreCase = true)) {
                 append("microsoft_format_change_capability: supported\r\n")
                 append("microsoft_diagnostics_capability: none\r\n")
-                // MS-WFDPE 2.2.2.1: Codec 01 = HEVC, mask 00000003 = Main & Main 10 profile
-                append("microsoft_video_codecs: 01 00000003\r\n")
+                if (requestBody.contains("microsoft_video_codecs", ignoreCase = true) && isHevcSupported()) {
+                    // MS-WFDPE 2.2.2.1: Codec 01 = HEVC, mask 00000003 = Main & Main 10 profile
+                    append("microsoft_video_codecs: 01 00000003\r\n")
+                }
                 if (requestBody.contains("microsoft_video_formats", ignoreCase = true)) {
                     append("microsoft_video_formats: 0000001fffff\r\n")
                 }
                 if (requestBody.contains("microsoft_max_bitrate", ignoreCase = true)) {
-                    append("microsoft_max_bitrate: ${latencyProfile.maxBitrateKbps}\r\n")
+                    val maxBitrate = if (is24GhzNetwork()) {
+                        minOf(latencyProfile.maxBitrateKbps, 12_000)
+                    } else {
+                        latencyProfile.maxBitrateKbps
+                    }
+                    append("microsoft_max_bitrate: $maxBitrate\r\n")
                 }
             }
         }

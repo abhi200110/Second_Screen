@@ -29,8 +29,8 @@ enum class ResolutionPreference(
         title = "3K 60fps (3000x2120 Native 7:5)",
         subtitle = "OnePlus Pad 2 7:5 panel • Advertises 3K EDID & H.264 Level 5.2 to Windows",
         badge = "3K NATIVE",
-        // Native: VESA Index 29 (1920x1200 / custom) -> 0xe9. CHP (02), Level 5.2 (07) for 3K/4K capability
-        wfdVideoFormats = "wfd_video_formats: e9 00 02 07 00000180 30000000 00000000 00 0000 0000 00 none none\r\n",
+        // Native: VESA Index 29 (1920x1200 / custom) -> 0xe9. CHP (02), Level 3.1..4.2 (1f) for 3K/1080p60 compatibility
+        wfdVideoFormats = "wfd_video_formats: e9 00 02 1f 00000180 30000000 00000000 00 0000 0000 00 none none\r\n",
         nominalWidth = 3000,
         nominalHeight = 2120,
         // 128-byte EDID block (256 hex chars) with 3000x2120 @ 60Hz Detailed Timing Descriptor (DTD)
