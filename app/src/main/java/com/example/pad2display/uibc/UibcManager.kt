@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.BufferedOutputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -120,6 +121,17 @@ class UibcManager(
     }
 
     private val packetCounter = AtomicLong(0)
+    @Volatile
+    private var lastUiEventUpdateMs = 0L
+    @Volatile
+    private var lastStylusDown = false
+
+    private fun shouldPublishUiEvent(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val last = lastUiEventUpdateMs
+        if (nowMs - last < 80L) return false
+        lastUiEventUpdateMs = nowMs
+        return true
+    }
 
     /**
      * Toggles whether touchscreen input is dispatched over UIBC.
@@ -225,6 +237,9 @@ class UibcManager(
                         s.tcpNoDelay = true
                         s.reuseAddress = true
                         s.soTimeout = 15000
+                        try {
+                            s.trafficClass = 0xB8 // DSCP EF low-latency WMM priority
+                        } catch (_: Exception) {}
 
                         NetworkMonitor.bindSocketToDestinationNetwork(context, s, remoteIp) { msg ->
                             log(msg)
@@ -238,7 +253,7 @@ class UibcManager(
                             }
                             activeSocket = s
                         }
-                        val stream = s.getOutputStream()
+                        val stream = BufferedOutputStream(s.getOutputStream(), 1024)
 
                         // Immediately transmit Windows Absolute Mouse, Touchscreen, and Pen HID Report Descriptors over HIDC (Usage = 0x01)
                         // Grounded in WFD Spec Section 4.11.2 and Windows Virtual HID Framework (VHF) requirements
@@ -322,14 +337,32 @@ class UibcManager(
                 }
 
                 try {
+                    var lastCounterPublishMs = 0L
                     while (isActive && connectedSocket!!.isConnected && !connectedSocket!!.isClosed) {
-                        val packet = eventChannel.receive()
+                        var packet: ByteArray? = eventChannel.receive()
                         try {
-                            outStream!!.write(packet)
+                            var sentInBurst = 0
+                            var lastCount = 0L
+                            var drainedChannel = false
+                            while (packet != null && sentInBurst < 8) {
+                                outStream!!.write(packet)
+                                sentInBurst++
+                                lastCount = packetCounter.incrementAndGet()
+                                if (sentInBurst < 8) {
+                                    val next = eventChannel.tryReceive().getOrNull()
+                                    if (next == null) drainedChannel = true
+                                    packet = next
+                                } else {
+                                    packet = null
+                                }
+                            }
                             outStream!!.flush()
-                            val count = packetCounter.incrementAndGet()
-                            _packetsSent.value = count
-                            updateState()
+                            val now = System.currentTimeMillis()
+                            if (lastCount > 0L && (drainedChannel || now - lastCounterPublishMs >= 80L)) {
+                                lastCounterPublishMs = now
+                                _packetsSent.value = lastCount
+                                updateState()
+                            }
                         } catch (e: Exception) {
                             log("Error transmitting UIBC packet: ${e.message}")
                             break
@@ -433,16 +466,23 @@ class UibcManager(
             val success = eventChannel.trySend(penPacket).isSuccess
             if (success) {
                 val mode = if (isDown) "DOWN" else if (inRange) "HOVER" else "UP"
-                val pressPct = (pointer.pressure * 100).toInt()
-                val info = "Stylus $mode (${pointer.x}, ${pointer.y}) P:$pressPct% T:(${pointer.tiltXDeg.toInt()}°,${pointer.tiltYDeg.toInt()}°)"
-                _lastEventInfo.value = info
-                _state.update {
-                    it.copy(
-                        isStylusActive = true,
-                        lastStylusPressure = if (isDown) pointer.pressure else 0.0f,
-                        lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
-                        lastEvent = info
-                    )
+                val clampedPressure = pointer.pressure.coerceIn(0.0f, 1.0f)
+                val wasDown = lastStylusDown
+                val wasActive = _state.value.isStylusActive
+                lastStylusDown = isDown && inRange
+                val isDiscreteTransition = (isDown != wasDown) || (inRange != wasActive)
+                if (isDiscreteTransition || shouldPublishUiEvent()) {
+                    val pressPct = (clampedPressure * 100).toInt()
+                    val info = "Stylus $mode (${pointer.x}, ${pointer.y}) P:$pressPct% T:(${pointer.tiltXDeg.toInt()}°,${pointer.tiltYDeg.toInt()}°)"
+                    _lastEventInfo.value = info
+                    _state.update {
+                        it.copy(
+                            isStylusActive = inRange,
+                            lastStylusPressure = if (isDown) clampedPressure else 0.0f,
+                            lastStylusTilt = "${pointer.tiltXDeg.toInt()}°, ${pointer.tiltYDeg.toInt()}°",
+                            lastEvent = info
+                        )
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -504,11 +544,13 @@ class UibcManager(
                     GenericInputType.MOUSE_MOVE_TOUCH_MOVE -> if (isPrimaryButtonDown || !useHidcInput) "MOVE" else "HOVER"
                     else -> type.name
                 }
-                _lastEventInfo.value = "$actionLabel $toolType (${primary.x}, ${primary.y})"
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "UIBC touch event sent: ${_lastEventInfo.value}")
+                if (type != GenericInputType.MOUSE_MOVE_TOUCH_MOVE || shouldPublishUiEvent()) {
+                    _lastEventInfo.value = "$actionLabel $toolType (${primary.x}, ${primary.y})"
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "UIBC touch event sent: ${_lastEventInfo.value}")
+                    }
+                    updateState()
                 }
-                updateState()
             }
         } catch (e: Exception) {
             if (BuildConfig.DEBUG) {
@@ -678,6 +720,7 @@ class UibcManager(
         } catch (_: Exception) {}
         activeSocket = null
         isPrimaryButtonDown = false
+        lastStylusDown = false
         while (eventChannel.tryReceive().isSuccess) {}
         _isUibcConnected.value = false
         updateState()

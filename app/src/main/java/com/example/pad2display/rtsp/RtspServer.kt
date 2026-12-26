@@ -143,16 +143,19 @@ class RtspServer(
         activeSocket = null
     }
 
+    var is24GhzNetwork: () -> Boolean = { false }
+    var isHevcSupported: () -> Boolean = { true }
+
     /**
      * Request an immediate IDR Keyframe from Windows Source (wfd_idr_request).
-     * Commands Windows NVENC/QuickSync/AMF hardware encoder to generate a fresh I-frame
-     * with parameter sets (SPS/PPS) to instantly recover video decoding without delay.
+     * Rate-limited to 2000 ms (unless [force] is true) so constrained 2.4 GHz links
+     * do not thrash encoder rate control and crush video sharpness.
      */
     @Synchronized
-    fun requestIdrFrame() {
+    fun requestIdrFrame(force: Boolean = false) {
         val writer = activeWriter ?: return
         val now = System.currentTimeMillis()
-        if (now - lastIdrRequestTimeMs < 350L) {
+        if (!force && now - lastIdrRequestTimeMs < 2000L) {
             return
         }
         lastIdrRequestTimeMs = now
@@ -1092,13 +1095,20 @@ class RtspServer(
             if (requestBody.contains("microsoft", ignoreCase = true)) {
                 append("microsoft_format_change_capability: supported\r\n")
                 append("microsoft_diagnostics_capability: none\r\n")
-                // MS-WFDPE 2.2.2.1: Codec 01 = HEVC, mask 00000003 = Main & Main 10 profile
-                append("microsoft_video_codecs: 01 00000003\r\n")
+                if (requestBody.contains("microsoft_video_codecs", ignoreCase = true) && isHevcSupported()) {
+                    // MS-WFDPE 2.2.2.1: Codec 01 = HEVC, mask 00000003 = Main & Main 10 profile
+                    append("microsoft_video_codecs: 01 00000003\r\n")
+                }
                 if (requestBody.contains("microsoft_video_formats", ignoreCase = true)) {
                     append("microsoft_video_formats: 0000001fffff\r\n")
                 }
                 if (requestBody.contains("microsoft_max_bitrate", ignoreCase = true)) {
-                    append("microsoft_max_bitrate: ${latencyProfile.maxBitrateKbps}\r\n")
+                    val maxBitrate = if (is24GhzNetwork()) {
+                        minOf(latencyProfile.maxBitrateKbps, 12_000)
+                    } else {
+                        latencyProfile.maxBitrateKbps
+                    }
+                    append("microsoft_max_bitrate: $maxBitrate\r\n")
                 }
             }
         }

@@ -326,8 +326,12 @@ fun SessionScreen(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts",
-                            color = LovableTheme.colors.muted,
+                            text = if (rtpStats.packetsLost > 0) {
+                                "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts · ${rtpStats.packetsLost} lost"
+                            } else {
+                                "${rtpStats.bitrateMbps} Mbps · ${rtpStats.packetsReceived} pkts"
+                            },
+                            color = if (rtpStats.packetsLost > 0) LovableTheme.colors.warn else LovableTheme.colors.muted,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
                         )

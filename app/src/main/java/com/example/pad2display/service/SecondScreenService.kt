@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
@@ -401,10 +403,12 @@ class SecondScreenService : Service() {
         rtpReceiver = RtpReceiver(port = DEFAULT_RTP_PORT) { logMsg ->
             addLog(logMsg)
         }.apply {
-            onDataPacket = { data, offset, len ->
-                tsDemuxer.processRtpPayload(data, offset, len)
+            onRtpPacket = { data, offset, len, markerBit ->
+                tsDemuxer.processRtpPayload(data, offset, len, markerBit)
             }
         }
+
+        val hevcHwSupported = hasHardwareHevcDecoder()
 
         // RTSP Server (Port 7236)
         rtspServer = RtspServer(
@@ -474,6 +478,8 @@ class SecondScreenService : Service() {
         ).apply {
             resolutionPreference = _resolutionPreference.value
             latencyProfile = _latencyProfile.value
+            is24GhzNetwork = { networkMonitor.status.value.is24Ghz }
+            isHevcSupported = { hevcHwSupported }
             onUibcCategoriesSelected = { useHidc, useGeneric ->
                 uibcManager.setInputCategories(useHidc, useGeneric)
             }
@@ -1092,6 +1098,27 @@ class SecondScreenService : Service() {
                 restartNotification = shutdownPending,
                 restartWatchdog = !watchdogActive
             )
+        }
+
+        internal fun hasHardwareHevcDecoder(): Boolean {
+            return try {
+                val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                list.codecInfos.any { info ->
+                    if (info.isEncoder) return@any false
+                    val supportsHevc = info.supportedTypes.any {
+                        it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+                    }
+                    if (!supportsHevc) return@any false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        info.isHardwareAccelerated
+                    } else {
+                        val n = info.name.lowercase()
+                        !n.startsWith("omx.google.") && !n.startsWith("c2.android.") && !n.contains("sw")
+                    }
+                }
+            } catch (_: Throwable) {
+                false
+            }
         }
 
         internal fun sanitizeLogMessage(msg: String, isDebug: Boolean): String {

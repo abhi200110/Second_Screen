@@ -45,6 +45,7 @@ class RtpReceiver(
     private var receiveJob: Job? = null
 
     var onDataPacket: ((data: ByteArray, offset: Int, length: Int) -> Unit)? = null
+    var onRtpPacket: ((data: ByteArray, offset: Int, length: Int, markerBit: Boolean) -> Unit)? = null
     @Volatile
     var expectedSenderIp: String? = null
 
@@ -99,11 +100,10 @@ class RtpReceiver(
             }
             var totalPackets = 0L
             var totalBytes = 0L
-            var totalLost = 0L
-            var totalOutOfOrder = 0L
             var windowBytes = 0L
             var windowTime = System.currentTimeMillis()
-            var lastSeq = -1
+            var loggedMarkerObserved = false
+            val seqTracker = RtpSequenceTracker()
 
             try {
                 log("RTP UDP Receiver listening on 0.0.0.0:$port (buffer=${s.receiveBufferSize / 1024} KB)")
@@ -119,15 +119,15 @@ class RtpReceiver(
                     } catch (_: SocketTimeoutException) {
                         if (_stats.value.bitrateMbps != 0.0 ||
                             _stats.value.packetsReceived != totalPackets ||
-                            _stats.value.packetsLost != totalLost ||
-                            _stats.value.packetsOutOfOrder != totalOutOfOrder
+                            _stats.value.packetsLost != seqTracker.totalLost ||
+                            _stats.value.packetsOutOfOrder != seqTracker.totalOutOfOrder
                         ) {
                             _stats.value = _stats.value.copy(
                                 packetsReceived = totalPackets,
                                 bytesReceived = totalBytes,
                                 bitrateMbps = 0.0,
-                                packetsLost = totalLost,
-                                packetsOutOfOrder = totalOutOfOrder
+                                packetsLost = seqTracker.totalLost,
+                                packetsOutOfOrder = seqTracker.totalOutOfOrder
                             )
                         }
                         windowBytes = 0L
@@ -153,8 +153,13 @@ class RtpReceiver(
                     val extension = (b0 and 0x10) != 0
                     val csrcCount = b0 and 0x0F
                     val b1 = buffer[1].toInt() and 0xFF
+                    val markerBit = (b1 and 0x80) != 0
                     val payloadType = b1 and 0x7F
                     if (payloadType != 33) continue
+                    if (markerBit && !loggedMarkerObserved) {
+                        loggedMarkerObserved = true
+                        log("Observed RTP Marker bit (M=1) on PT=33 stream")
+                    }
 
                     var payloadOffset = 12 + (csrcCount * 4)
                     if (extension) {
@@ -172,23 +177,16 @@ class RtpReceiver(
                     if (payloadEnd <= payloadOffset) continue
 
                     val seq = ((buffer[2].toInt() and 0xFF) shl 8) or (buffer[3].toInt() and 0xFF)
-                    if (lastSeq >= 0) {
-                        val delta = (seq - lastSeq) and 0xFFFF
-                        if (delta == 0) {
-                            continue
-                        } else if (delta in 2..32767) {
-                            totalLost += (delta - 1)
-                            lastSeq = seq
-                        } else if (delta > 32767) {
-                            totalOutOfOrder++
-                        } else {
-                            lastSeq = seq
-                        }
-                    } else {
-                        lastSeq = seq
+                    if (!seqTracker.record(seq)) {
+                        continue
                     }
 
-                    onDataPacket?.invoke(buffer, payloadOffset, payloadEnd - payloadOffset)
+                    val rtpCb = onRtpPacket
+                    if (rtpCb != null) {
+                        rtpCb.invoke(buffer, payloadOffset, payloadEnd - payloadOffset, markerBit)
+                    } else {
+                        onDataPacket?.invoke(buffer, payloadOffset, payloadEnd - payloadOffset)
+                    }
 
                     totalPackets++
                     totalBytes += len
@@ -202,8 +200,8 @@ class RtpReceiver(
                             packetsReceived = totalPackets,
                             bytesReceived = totalBytes,
                             bitrateMbps = (mbps * 100).toLong() / 100.0,
-                            packetsLost = totalLost,
-                            packetsOutOfOrder = totalOutOfOrder,
+                            packetsLost = seqTracker.totalLost,
+                            packetsOutOfOrder = seqTracker.totalOutOfOrder,
                             lastSender = sender
                         )
                         windowBytes = 0L
@@ -274,5 +272,70 @@ class RtpReceiver(
             println("[RTP Receiver] $msg")
         }
         onLog("[RTP] $msg")
+    }
+}
+
+/**
+ * Zero-allocation 16-bit RTP sequence tracker with a 64-packet reorder window.
+ * Decrements [totalLost] when a late out-of-order packet fills a previously recorded gap
+ * and drops duplicate packets already seen inside the window.
+ */
+internal class RtpSequenceTracker {
+    var totalLost: Long = 0L
+        private set
+    var totalOutOfOrder: Long = 0L
+        private set
+
+    private var lastSeq: Int = -1
+    // Bit k (for k in 1..63) is 1 iff sequence (lastSeq - k) mod 65536 was skipped and not yet received.
+    private var missingMask: Long = 0L
+
+    /** Returns true if the packet should be processed, false if it is a duplicate. */
+    fun record(rawSeq: Int): Boolean {
+        val seq = rawSeq and 0xFFFF
+        if (lastSeq < 0) {
+            lastSeq = seq
+            missingMask = 0L
+            return true
+        }
+        val delta = (seq - lastSeq) and 0xFFFF
+        return when {
+            delta == 0 -> false
+            delta == 1 -> {
+                missingMask = missingMask shl 1
+                lastSeq = seq
+                true
+            }
+            delta in 2..32767 -> {
+                totalLost += (delta - 1)
+                missingMask = if (delta >= 64) {
+                    -1L xor 1L // bits 1..63 all marked missing, bit 0 (new lastSeq) present
+                } else {
+                    val gapBits = ((1L shl (delta - 1)) - 1L) shl 1
+                    (missingMask shl delta) or gapBits
+                }
+                lastSeq = seq
+                true
+            }
+            else -> {
+                // Out-of-order packet behind lastSeq
+                val back = 65536 - delta
+                if (back in 1..63) {
+                    val bit = 1L shl back
+                    if ((missingMask and bit) != 0L) {
+                        missingMask = missingMask and bit.inv()
+                        totalOutOfOrder++
+                        if (totalLost > 0L) totalLost--
+                        true
+                    } else {
+                        // Already received in window -> duplicate
+                        false
+                    }
+                } else {
+                    totalOutOfOrder++
+                    true
+                }
+            }
+        }
     }
 }

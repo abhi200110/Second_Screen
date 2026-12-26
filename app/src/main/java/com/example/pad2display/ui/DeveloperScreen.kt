@@ -100,6 +100,9 @@ fun DeveloperScreen(
     activeVideoCodec: String = "H.264 / AVC",
     networkIp: String? = null,
     networkLinkSpeed: Int = 0,
+    networkFrequencyMhz: Int = 0,
+    networkBandLabel: String = "",
+    networkLinkSpeedMbps: Int = 0,
     reconnectAttempts: Int = 0,
     streamFps: Int = 60,
     isWfdBeaconActive: Boolean = false,
@@ -149,6 +152,9 @@ fun DeveloperScreen(
             activeVideoCodec = activeVideoCodec,
             networkIp = networkIp,
             networkLinkSpeed = networkLinkSpeed,
+            networkFrequencyMhz = networkFrequencyMhz,
+            networkBandLabel = networkBandLabel,
+            networkLinkSpeedMbps = networkLinkSpeedMbps,
             reconnectAttempts = reconnectAttempts,
             streamFps = streamFps,
             isWfdBeaconActive = isWfdBeaconActive,
@@ -470,6 +476,8 @@ fun DeveloperScreen(
                     ) {
                         LovableReadout("Media Port", "UDP/${rtpStats.boundPort}")
                         LovableReadout("Packets Received", "${rtpStats.packetsReceived}")
+                        LovableReadout("Packets Lost", "${rtpStats.packetsLost}")
+                        LovableReadout("Out-of-Order", "${rtpStats.packetsOutOfOrder}")
                         LovableReadout("Data Ingest", "$mbsReceived MB")
                         LovableReadout("Live Bitrate", "${rtpStats.bitrateMbps} Mbps")
                         LovableReadout("Payload Type", "PT=33 (MPEG-TS)")
@@ -569,7 +577,15 @@ fun DeveloperScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         LovableReadout("Network Interface", if (networkIp != null) "CONNECTED ($networkIp)" else "Awaiting Interface")
-                        LovableReadout("Link Speed", if (networkLinkSpeed > 0) "${networkLinkSpeed / 1000} Mbps" else "Negotiating...")
+                        LovableReadout("Wi-Fi Band", if (networkFrequencyMhz > 0) "$networkBandLabel ($networkFrequencyMhz MHz)" else "Detecting...")
+                        LovableReadout(
+                            "Link Speed",
+                            when {
+                                networkLinkSpeedMbps > 0 -> "$networkLinkSpeedMbps Mbps (PHY)"
+                                networkLinkSpeed > 0 -> "${networkLinkSpeed / 1000} Mbps"
+                                else -> "Negotiating..."
+                            }
+                        )
                         LovableReadout("Auto-Recovery Engine", "Active (Exponential Backoff)")
                         LovableReadout("Reconnect Attempts", "$reconnectAttempts / 5")
                         LovableReadout("Recovery Strategy", "1s -> 2s -> 4s -> 8s -> 15s")
@@ -782,6 +798,9 @@ private fun buildDiagnosticsJson(
     activeVideoCodec: String,
     networkIp: String?,
     networkLinkSpeed: Int,
+    networkFrequencyMhz: Int,
+    networkBandLabel: String,
+    networkLinkSpeedMbps: Int,
     reconnectAttempts: Int,
     streamFps: Int,
     isWfdBeaconActive: Boolean,
@@ -811,6 +830,9 @@ private fun buildDiagnosticsJson(
                 else -> "<redacted>"
             })
             put("linkDownstreamKbps", networkLinkSpeed)
+            put("frequencyMhz", networkFrequencyMhz)
+            put("wifiBand", networkBandLabel.ifEmpty { JSONObject.NULL })
+            put("linkSpeedMbps", networkLinkSpeedMbps)
         })
         put("media", JSONObject().apply {
             put("decoder", activeDecoderName)
@@ -819,6 +841,8 @@ private fun buildDiagnosticsJson(
             put("renderFps", streamFps)
             put("bitrateMbps", rtpStats.bitrateMbps)
             put("packetsReceived", rtpStats.packetsReceived)
+            put("packetsLost", rtpStats.packetsLost)
+            put("packetsOutOfOrder", rtpStats.packetsOutOfOrder)
             put("bytesReceived", rtpStats.bytesReceived)
             put("audioCodec", audioCodecInfo)
             put("audioPacketsDecoded", audioPacketsReceived)

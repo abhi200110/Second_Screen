@@ -97,6 +97,9 @@ fun HomeScreen(
     isDiscoverable: Boolean = true,
     isDiscoveryActive: Boolean = true,
     isWfdBeaconActive: Boolean = false,
+    wifiBandLabel: String = "",
+    is24GhzWifi: Boolean = false,
+    wifiFrequencyMhz: Int = 0,
     onToggleDiscoverable: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -184,14 +187,20 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Default.Radio,
                         contentDescription = null,
-                        tint = LovableTheme.colors.accent,
+                        tint = if (is24GhzWifi) LovableTheme.colors.warn else LovableTheme.colors.accent,
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when (connectionMode) {
-                            MirrorConnectionMode.INFRASTRUCTURE_MICE -> "WLAN · 5 GHz (MS-MICE)"
-                            MirrorConnectionMode.DIRECT_P2P -> "Direct 802.11 P2P"
+                            MirrorConnectionMode.INFRASTRUCTURE_MICE -> {
+                                if (wifiBandLabel.isNotEmpty()) "WLAN · $wifiBandLabel (MS-MICE)"
+                                else "WLAN (MS-MICE)"
+                            }
+                            MirrorConnectionMode.DIRECT_P2P -> {
+                                if (wifiBandLabel.isNotEmpty()) "Direct P2P · $wifiBandLabel"
+                                else "Direct 802.11 P2P"
+                            }
                         },
                         color = LovableTheme.colors.muted,
                         fontSize = 10.sp,
@@ -203,6 +212,25 @@ fun HomeScreen(
         }
 
         // Hero Banner Section
+        if (is24GhzWifi) {
+            Surface(
+                color = LovableTheme.colors.warnBg,
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LovableTheme.colors.warn.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            ) {
+                Text(
+                    text = "Wi-Fi is on 2.4 GHz (${wifiFrequencyMhz} MHz) — bandwidth is limited (~3–10 Mbps). Switch PC & tablet to 5 GHz (or choose 720p) for sharper quality and lower pen latency.",
+                    color = LovableTheme.colors.warn,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()

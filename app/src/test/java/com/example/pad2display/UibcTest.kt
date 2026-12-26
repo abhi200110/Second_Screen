@@ -1053,4 +1053,64 @@ class UibcTest {
             acceptThread.join(500)
         }
     }
+
+    @Test
+    fun testUibcManagerRapidBurstPublishesFinalPacketCountAndDiscreteStylusTransitions() {
+        val server = ServerSocket(0)
+        val receivedBytes = java.io.ByteArrayOutputStream()
+        val doneLatch = CountDownLatch(1)
+
+        val d1Size = (9 + UibcProtocol.WINDOWS_MOUSE_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+        val d2Size = (9 + UibcProtocol.WINDOWS_TOUCHSCREEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+        val d3Size = (9 + UibcProtocol.WINDOWS_PEN_REPORT_DESCRIPTOR.size).let { it + (it % 2) }
+        val expectedBytes = d1Size + d2Size + d3Size + (20 * 6) // 6 pen reports (HOVER, DOWN, 3 MOVE, UP)
+
+        val acceptThread = Thread {
+            try {
+                server.accept().use { client ->
+                    client.soTimeout = 3000
+                    val inp = client.getInputStream()
+                    val buf = ByteArray(1024)
+                    while (receivedBytes.size() < expectedBytes) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        receivedBytes.write(buf, 0, n)
+                    }
+                    if (receivedBytes.size() >= expectedBytes) doneLatch.countDown()
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val mgr = UibcManager()
+        try {
+            mgr.setVideoDimensions(1920, 1080)
+            mgr.setInputCategories(useHidc = true, useGeneric = false)
+            mgr.onNegotiated("127.0.0.1", server.localPort)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!mgr.isUibcConnected.value && System.currentTimeMillis() < deadline) Thread.sleep(15)
+            assertTrue(mgr.isUibcConnected.value)
+
+            // Back-to-back HOVER -> DOWN -> MOVE*3 -> UP within <80ms
+            mgr.sendStylusEvent(TouchPointer(0, 100, 100, isStylus = true, pressure = 0.0f, inRange = true), isDown = false, inRange = true)
+            mgr.sendStylusEvent(TouchPointer(0, 110, 110, isStylus = true, pressure = 1.4f, inRange = true), isDown = true, inRange = true)
+            assertTrue("HOVER -> DOWN must publish immediately as DOWN", mgr.state.value.lastEvent.contains("DOWN"))
+            assertEquals("Telemetry pressure must be clamped to 1.0", 1.0f, mgr.state.value.lastStylusPressure, 0.001f)
+
+            for (i in 1..3) {
+                mgr.sendStylusEvent(TouchPointer(0, 110 + i * 10, 110 + i * 10, isStylus = true, pressure = 0.5f, inRange = true), isDown = true, inRange = true)
+            }
+            mgr.sendStylusEvent(TouchPointer(0, 150, 150, isStylus = true, pressure = 0.0f, inRange = false), isDown = false, inRange = false)
+            assertFalse("Lift-off must immediately clear isStylusActive", mgr.state.value.isStylusActive)
+            assertTrue("Lift-off must immediately publish UP", mgr.state.value.lastEvent.contains("UP"))
+
+            assertTrue("All 6 pen reports must arrive", doneLatch.await(3, TimeUnit.SECONDS))
+            val countDeadline = System.currentTimeMillis() + 1000
+            while (mgr.state.value.packetsSent < 6L && System.currentTimeMillis() < countDeadline) Thread.sleep(15)
+            assertEquals("Final packetsSent must converge without dropping tail of burst", 6L, mgr.state.value.packetsSent)
+        } finally {
+            mgr.release()
+            try { server.close() } catch (_: Exception) {}
+            acceptThread.join(500)
+        }
+    }
 }
