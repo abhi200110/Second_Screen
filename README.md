@@ -94,14 +94,14 @@ Pad2WirelessDisplay/
 ## How to Resume & Run
 
 ### Step 1: Launch WFD Shell Helper (Privileged Beacon)
-Ensure ADB is connected to the tablet (`adb devices` shows `4a0a11c1`):
+Ensure ADB is connected to the tablet (`adb devices` shows `<device-serial>`):
 ```powershell
-adb -s 4a0a11c1 shell 'CLASSPATH=$(pm path com.example.pad2display.debug | cut -d: -f2) app_process / com.example.pad2display.shell.WfdShellHelper sink'
+adb -s <device-serial> shell 'CLASSPATH=$(pm path com.example.pad2display.debug | cut -d: -f2) app_process / com.example.pad2display.shell.WfdShellHelper sink'
 ```
 
 ### Step 2: Launch App on Tablet
 ```powershell
-adb -s 4a0a11c1 shell "am start -n com.example.pad2display.debug/com.example.pad2display.MainActivity"
+adb -s <device-serial> shell "am start -n com.example.pad2display.debug/com.example.pad2display.MainActivity"
 ```
 
 ### Step 3: Connect from Windows
