@@ -26,10 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pad2display.BuildConfig
+import com.example.pad2display.R
 import com.example.pad2display.media.DisplayRotationLock
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.LatencyProfile
@@ -223,19 +225,20 @@ fun MainAppScaffold(
                             .filter { isDeveloperModeEnabled || it != NavTab.DIAGNOSTICS }
                             .forEach { tab ->
                             val isSelected = currentTab == tab
+                            val tabTitle = stringResource(tab.titleRes)
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = { currentTab = tab },
                                 icon = {
                                     Icon(
                                         imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.title,
+                                        contentDescription = tabTitle,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
                                 label = {
                                     Text(
-                                        text = tab.title,
+                                        text = tabTitle,
                                         fontSize = 10.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )

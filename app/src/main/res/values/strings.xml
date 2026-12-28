@@ -1,3 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Second Screen</string>
+    <string name="brand_name">SecondScreen</string>
+    <string name="badge_receiver">RECEIVER</string>
+
+    <!-- Navigation Tabs -->
+    <string name="nav_overview">Overview</string>
+    <string name="nav_session">Session</string>
+    <string name="nav_mirror">Mirror</string>
+    <string name="nav_diagnostics">Diagnostics</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Common Status & Controls -->
+    <string name="status_connected">Connected</string>
+    <string name="status_connected_upper">CONNECTED</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_receiver_offline">Receiver offline</string>
+    <string name="status_receiver_online">Receiver online</string>
+    <string name="cd_toggle_theme">Toggle Theme</string>
+    <string name="action_find_pc">Find a PC</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_close">Close</string>
+    <string name="scale_fit">Fit (Aspect)</string>
+    <string name="scale_fill">Fill (Zero Bars)</string>
+    <string name="scale_stretch">Stretch</string>
+    <string name="audio_speaker">Speaker</string>
+    <string name="audio_mute">Mute</string>
+
+    <!-- Home / Overview Screen -->
+    <string name="home_breadcrumb_workspace">Your workspace</string>
+    <string name="home_wifi_24g_warning">Wi-Fi is on 2.4 GHz (%1$d MHz) — bandwidth is limited (~3–10 Mbps). Switch PC &amp; tablet to 5 GHz (or choose 720p) for sharper quality and lower pen latency.</string>
+    <string name="home_hero_eyebrow">WIRELESS DISPLAY RECEIVER</string>
+    <string name="home_hero_tagline">More room for what\'s next — your PC, full size, on your tablet.</string>
+    <string name="home_hero_open_session">Open session</string>
+    <string name="home_hero_ready_to_connect">Ready to connect…</string>
+    <string name="home_hero_connect_pc">Connect to PC</string>
+    <string name="home_hero_device_ready">%1$s · Ready to receive</string>
+    <string name="home_mode_wifi_router">Wi-Fi Router</string>
+    <string name="home_mode_direct_p2p">Direct P2P</string>
+    <string name="home_status_active_stream">Active Display Stream</string>
+    <string name="home_status_hidden">Receiver hidden • Toggle Discoverable ON to cast</string>
+    <string name="home_status_listening">Listening for Windows Win + K casting</string>
+    <string name="home_discoverable_title">Discoverable</string>
+    <string name="home_discoverable_off">Off • Hidden &amp; disconnected</string>
+    <string name="home_discoverable_refreshed">Refreshed ✓</string>
+    <string name="home_discoverable_streaming">Streaming • Switch off to disconnect</string>
+    <string name="home_discoverable_visible">Visible for Win + K</string>
+    <string name="home_discoverable_starting">Starting broadcast…</string>
+    <string name="home_cd_refresh_discovery">Refresh Discovery</string>
+    <string name="home_hint_closed">All discovery &amp; stream ports closed until toggled ON</string>
+    <string name="home_hint_p2p_active">P2P Listen + WFD Beacon active (:7236) • Ready for Win + K</string>
+    <string name="home_hint_p2p_inactive">WFD IE inactive • Run tools/enable-wfd-p2p.ps1 (ADB) or use Wi-Fi Router</string>
+    <string name="home_hint_mice">mDNS (:7250) + RTSP (:7236) • PC Wi-Fi must be Private</string>
+    <string name="home_lifecycle_title">Connection Lifecycle</string>
+    <string name="home_stage_discovering">Discovering</string>
+    <string name="home_stage_connecting">Connecting</string>
+    <string name="home_stage_negotiating">Negotiating</string>
+    <string name="home_stage_streaming">Streaming</string>
+    <string name="home_source_active_title">Active Wireless Display Source</string>
+    <string name="home_source_howto_title">How to Project from Windows</string>
+    <string name="home_source_badge_streaming">STREAMING</string>
+    <string name="home_source_badge_ready">PAIRING READY</string>
+    <string name="home_session_controls">Session Controls</string>
+    <string name="home_step_1_title">Win + K</string>
+    <string name="home_step_1_desc">Press Windows + K on your PC to open Cast</string>
+    <string name="home_step_2_title">Select %1$s</string>
+    <string name="home_step_2_desc">Click this tablet in the wireless display list</string>
+    <string name="home_step_3_title">Enable Input</string>
+    <string name="home_step_3_desc">Tick \'Allow mouse, keyboard, touch, and pen\'</string>
+    <string name="home_capabilities_title">Receiver Capabilities</string>
+    <string name="home_capabilities_eyebrow">ENGINE ARCHITECTURE</string>
+    <string name="home_cap_active">ACTIVE</string>
+    <string name="home_cap_hw_title">Hardware H.264</string>
+    <string name="home_cap_hw_body">Qualcomm Snapdragon 8 Gen 3 low-latency decoder.</string>
+    <string name="home_cap_digitizer_title">Virtual Digitizer</string>
+    <string name="home_cap_digitizer_body">Windows KMDF HIDC multi-touch &amp; smart double-click.</string>
+    <string name="home_cap_3k_title">Native 3K (7:5)</string>
+    <string name="home_cap_3k_body">3000 × 2120 EDID 1.4 panel pixel-for-pixel rendering.</string>
+    <string name="home_cap_dual_title">Dual Connection</string>
+    <string name="home_cap_dual_body">Infrastructure Wi-Fi Router + Direct 802.11 P2P.</string>
+    <string name="home_guide_title">How to Connect from Windows</string>
+    <string name="home_guide_step_1">1. On your Windows PC, press Win + K (Cast / Project).</string>
+    <string name="home_guide_step_2">2. Select \'%1$s\' from the wireless display list.</string>
+    <string name="home_guide_step_3">3. Check \'Allow mouse, keyboard, touch, and pen input\' for multi-touch control.</string>
+    <string name="home_guide_enable_discovery">Enable Discovery</string>
+    <string name="home_guide_refresh_discovery">Refresh Discovery</string>
+
+    <!-- Session Screen -->
+    <string name="session_subtitle">Your connection, under control.</string>
+    <string name="session_empty_title">No active session</string>
+    <string name="session_empty_desc">Connect from Windows (Win + K) to control live session streaming.</string>
+    <string name="session_resolution">Resolution</string>
+    <string name="session_frame_rate">Frame rate</string>
+    <string name="session_display_scaling">Display Scaling</string>
+    <string name="session_audio_routing">Audio Routing</string>
+    <string name="session_audio_ready">Speaker Playback (Ready)</string>
+    <string name="session_input_mode">Input Mode</string>
+    <string name="session_input_hidc">HIDC Active</string>
+    <string name="session_input_view_only">View Only</string>
+    <string name="session_input_touch_stylus">Touch / Stylus</string>
+    <string name="session_keep_awake">Keep screen awake</string>
+    <string name="session_multitouch_uibc">Multi-touch input (UIBC)</string>
+    <string name="session_enter_fullscreen">Enter Fullscreen</string>
+
+    <!-- Mirror Screen -->
+    <string name="mirror_subtitle">Your PC, on your tablet.</string>
+    <string name="mirror_empty_title">Nothing to mirror</string>
+    <string name="mirror_empty_desc">Mirroring appears once a PC is streaming.</string>
+    <string name="mirror_badge_mirroring">MIRRORING</string>
+    <string name="mirror_waiting_video">Waiting for video</string>
+    <string name="mirror_btn_controls">CONTROLS</string>
+    <string name="mirror_btn_diagnostics">DIAGNOSTICS</string>
+    <string name="mirror_btn_fullscreen">FULLSCREEN</string>
+    <string name="mirror_btn_disconnect">DISCONNECT</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_subtitle">Make this workspace yours.</string>
+    <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_appearance_desc">Switch between day and night mode, or follow your device setting.</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_device_title">Device</string>
+    <string name="settings_device_model">Receiver model</string>
+    <string name="settings_device_os">Android OS</string>
+    <string name="settings_device_decoder">Hardware Decoder</string>
+    <string name="settings_device_decoder_value">MediaCodec AVC / HEVC Low-Latency</string>
+    <string name="settings_resolution_title">Preferred Resolution</string>
+    <string name="settings_latency_title">Latency Profile</string>
+    <string name="settings_scaling_title">Default Scaling</string>
+    <string name="settings_behaviour_title">Behaviour &amp; Ergonomics</string>
+    <string name="settings_toggle_awake">Keep screen awake while streaming</string>
+    <string name="settings_toggle_smart_double">Smart Double-Click (Tap to open Windows apps)</string>
+    <string name="settings_toggle_stabilizer">Coordinate stabilization (Anti-finger-jitter)</string>
+    <string name="settings_toggle_long_press">Long-Press right click (Windows context menu)</string>
+    <string name="settings_toggle_developer">Show developer diagnostics tab</string>
 </resources>
