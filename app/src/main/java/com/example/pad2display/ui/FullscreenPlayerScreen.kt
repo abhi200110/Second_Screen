@@ -10,10 +10,12 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -158,23 +160,12 @@ fun FullscreenPlayerScreen(
 
     BackHandler(onBack = onBack)
 
-    // Immersive fullscreen + reveal overlay pill on status-bar peek or notification-shade pull-down
+    // Immersive fullscreen + reveal overlay pill on notification-shade pull-down
     DisposableEffect(context, view) {
         val window = (context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
-
-        var lastStatusBarVisible = false
-        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
-            val statusBarVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
-            if (statusBarVisible && !lastStatusBarVisible) {
-                showOverlayPill = true
-                revealTrigger++
-            }
-            lastStatusBarVisible = statusBarVisible
-            ViewCompat.onApplyWindowInsets(v, insets)
-        }
 
         val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
             hasWindowFocus = focused
@@ -190,12 +181,22 @@ fun FullscreenPlayerScreen(
         view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
 
         onDispose {
-            ViewCompat.setOnApplyWindowInsetsListener(view, null)
             if (view.viewTreeObserver.isAlive) {
                 view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
             }
             controller?.show(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
         }
+    }
+
+    // Observe status-bar visibility via Compose WindowInsets (never overwrite AndroidComposeView's listener!)
+    val isStatusBarVisible = WindowInsets.statusBars.getTop(density) > 0
+    var lastStatusBarVisible by remember { mutableStateOf(isStatusBarVisible) }
+    LaunchedEffect(isStatusBarVisible) {
+        if (isStatusBarVisible && !lastStatusBarVisible) {
+            showOverlayPill = true
+            revealTrigger++
+        }
+        lastStatusBarVisible = isStatusBarVisible
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -727,6 +728,7 @@ fun FullscreenPlayerScreen(
                     if (hasLinkWarning) LovableDarkColors.warn.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.15f)
                 ),
                 modifier = Modifier
+                    .displayCutoutPadding()
                     .padding(top = 16.dp)
                     .clickable {
                         showControls = true
@@ -772,6 +774,7 @@ fun FullscreenPlayerScreen(
         ) {
             Surface(
                 modifier = Modifier
+                    .displayCutoutPadding()
                     .padding(top = 16.dp, start = 16.dp, end = 16.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = LovableDarkColors.panel.copy(alpha = 0.92f),

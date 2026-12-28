@@ -52,7 +52,7 @@
         android:theme="@style/Theme.Pad2WirelessDisplay"
         android:usesCleartextTraffic="false"
         android:hardwareAccelerated="true"
-        tools:targetApi="34">
+        tools:targetApi="36">
 
         <activity
             android:name=".MainActivity"

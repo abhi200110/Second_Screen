@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.example.pad2display"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.pad2display"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 9
         versionName = "1.6.1"
 
