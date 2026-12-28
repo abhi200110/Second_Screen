@@ -12,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +54,7 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val view = LocalView.current
                 val useLightSystemBarIcons = !LovableTheme.colors.isDark
-                SideEffect {
+                LaunchedEffect(useLightSystemBarIcons) {
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = useLightSystemBarIcons
                     controller.isAppearanceLightNavigationBars = useLightSystemBarIcons

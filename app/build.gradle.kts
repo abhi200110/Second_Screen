@@ -61,8 +61,13 @@ android {
     }
 }
 
-dependencyLocking {
-    lockAllConfigurations()
+configurations.configureEach {
+    if (!name.startsWith("_internal-") &&
+        !name.contains("kotlinNative", ignoreCase = true) &&
+        !name.contains("kotlinBuildToolsApi", ignoreCase = true)
+    ) {
+        resolutionStrategy.activateDependencyLocking()
+    }
 }
 
 dependencies {

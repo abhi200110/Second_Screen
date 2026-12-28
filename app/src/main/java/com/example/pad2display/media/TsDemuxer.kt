@@ -46,6 +46,7 @@ class TsDemuxer(
     private var markerProbeTotalVideoPackets = 0
     private var firstVideoInRtpWasPusi: Boolean? = null
     private var sawVideoInRtpPacket = false
+    private var sawVideoCcDiscontinuity = false
 
     private val videoBuffer = ByteArrayOutputStream(256 * 1024)
     private val audioBuffer = ByteArrayOutputStream(8 * 1024)
@@ -89,64 +90,84 @@ class TsDemuxer(
         markerProbeTotalVideoPackets = 0
         firstVideoInRtpWasPusi = null
         sawVideoInRtpPacket = false
+        sawVideoCcDiscontinuity = false
     }
 
     /**
      * Process an incoming RTP packet payload (starting after the 12-byte RTP header).
      * Usually contains 7 * 188-byte TS packets.
      */
-    @Synchronized
     fun processRtpPayload(payload: ByteArray, offset: Int, length: Int) {
         processRtpPayload(payload, offset, length, markerBit = false)
     }
 
-    @Synchronized
     fun processRtpPayload(payload: ByteArray, offset: Int, length: Int, markerBit: Boolean) {
         if (offset < 0 || length < 0 || offset + length > payload.size) {
             return
         }
-        var pos = offset
-        val end = offset + length
-        sawVideoInRtpPacket = false
-        firstVideoInRtpWasPusi = null
+        var probeResultAligned = 0
+        var probeResultMisaligned = 0
+        var probeResultMarkersSeen = 0
+        var probeResultTotalVideoPackets = 0
+        var shouldInvokeProbe = false
 
-        while (pos + 188 <= end) {
-            // Find 0x47 sync byte
-            if (payload[pos] != 0x47.toByte()) {
-                pos++
-                continue
+        synchronized(this) {
+            var pos = offset
+            val end = offset + length
+            sawVideoInRtpPacket = false
+            firstVideoInRtpWasPusi = null
+            sawVideoCcDiscontinuity = false
+
+            while (pos + 188 <= end) {
+                // Find 0x47 sync byte
+                if (payload[pos] != 0x47.toByte()) {
+                    pos++
+                    continue
+                }
+
+                parseTsPacket(payload, pos)
+                pos += 188
             }
 
-            parseTsPacket(payload, pos)
-            pos += 188
-        }
-
-        if (!markerProbeDone && sawVideoInRtpPacket) {
-            markerProbeTotalVideoPackets++
-            if (prevVideoRtpHadMarker) {
-                if (firstVideoInRtpWasPusi == true) {
-                    markerProbeAligned++
+            if (!markerProbeDone && sawVideoInRtpPacket) {
+                markerProbeTotalVideoPackets++
+                if (sawVideoCcDiscontinuity) {
+                    prevVideoRtpHadMarker = markerBit
                 } else {
-                    markerProbeMisaligned++
-                }
-                if (markerProbeAligned + markerProbeMisaligned >= 200) {
-                    markerProbeDone = true
-                    onMarkerProbeResult?.invoke(
-                        markerProbeAligned,
-                        markerProbeMisaligned,
-                        markerProbeMarkersSeen,
-                        markerProbeTotalVideoPackets
-                    )
+                    if (prevVideoRtpHadMarker) {
+                        if (firstVideoInRtpWasPusi == true) {
+                            markerProbeAligned++
+                        } else {
+                            markerProbeMisaligned++
+                        }
+                        if (markerProbeAligned + markerProbeMisaligned >= 200) {
+                            markerProbeDone = true
+                            probeResultAligned = markerProbeAligned
+                            probeResultMisaligned = markerProbeMisaligned
+                            probeResultMarkersSeen = markerProbeMarkersSeen
+                            probeResultTotalVideoPackets = markerProbeTotalVideoPackets
+                            shouldInvokeProbe = true
+                        }
+                    }
+                    if (markerBit) {
+                        markerProbeMarkersSeen++
+                    }
+                    prevVideoRtpHadMarker = markerBit
                 }
             }
-            if (markerBit) {
-                markerProbeMarkersSeen++
+
+            if (flushOnMarker && markerBit && !discardingOversizedVideo) {
+                flushVideoFrame()
             }
-            prevVideoRtpHadMarker = markerBit
         }
 
-        if (flushOnMarker && markerBit && !discardingOversizedVideo) {
-            flushVideoFrame()
+        if (shouldInvokeProbe) {
+            onMarkerProbeResult?.invoke(
+                probeResultAligned,
+                probeResultMisaligned,
+                probeResultMarkersSeen,
+                probeResultTotalVideoPackets
+            )
         }
     }
 
@@ -219,12 +240,6 @@ class TsDemuxer(
 
         // 4. Demux Video Stream
         if (pid == videoPid && videoPid != -1) {
-            if (!markerProbeDone) {
-                if (!sawVideoInRtpPacket) {
-                    sawVideoInRtpPacket = true
-                    firstVideoInRtpWasPusi = payloadUnitStart
-                }
-            }
             if (cc != 0) seenNonZeroVideoCc = true
             if (seenNonZeroVideoCc && !payloadUnitStart && lastVideoCc != -1) {
                 if (cc == lastVideoCc) return // Duplicate continuation packet
@@ -232,7 +247,12 @@ class TsDemuxer(
                     // Lost TS continuation packet: discard half-assembled corrupted frame until next PUSI
                     videoBuffer.reset()
                     discardingOversizedVideo = true
+                    sawVideoCcDiscontinuity = true
                 }
+            }
+            if (!markerProbeDone && !sawVideoInRtpPacket) {
+                sawVideoInRtpPacket = true
+                firstVideoInRtpWasPusi = payloadUnitStart
             }
             lastVideoCc = cc
             processVideoPacket(data, payloadStart, payloadLen, packetEnd, payloadUnitStart)

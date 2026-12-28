@@ -398,7 +398,7 @@ class SecondScreenService : Service() {
                 videoDecoder.setCodecType(targetCodec)
             }
             onMarkerProbeResult = { aligned, misaligned, markersSeen, totalVideoRtpPackets ->
-                addLog("[TS] RTP Marker probe (200 samples): alignedWithNextPusi=$aligned, misaligned=$misaligned, markersSeen=$markersSeen, totalVideoRtp=$totalVideoRtpPackets")
+                addLog("[TS] M=1 probe (200): aligned=$aligned misaligned=$misaligned markers=$markersSeen videoRtp=$totalVideoRtpPackets")
             }
         }
 
