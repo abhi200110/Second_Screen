@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -128,10 +129,10 @@ fun HomeScreen(
             connectionState == ConnectionState.NEGOTIATING
 
     val stages = listOf(
-        Pair("01", "Discovering"),
-        Pair("02", "Connecting"),
-        Pair("03", "Negotiating"),
-        Pair("04", "Streaming")
+        Pair("01", stringResource(R.string.home_stage_discovering)),
+        Pair("02", stringResource(R.string.home_stage_connecting)),
+        Pair("03", stringResource(R.string.home_stage_negotiating)),
+        Pair("04", stringResource(R.string.home_stage_streaming))
     )
 
     val currentStageIndex = when (connectionState) {
@@ -158,7 +159,7 @@ fun HomeScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Your workspace",
+                    text = stringResource(R.string.home_breadcrumb_workspace),
                     color = LovableTheme.colors.foreground,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -169,7 +170,7 @@ fun HomeScreen(
                     fontSize = 12.sp
                 )
                 Text(
-                    text = "Overview",
+                    text = stringResource(R.string.nav_overview),
                     color = LovableTheme.colors.muted,
                     fontSize = 12.sp
                 )
@@ -222,7 +223,7 @@ fun HomeScreen(
                     .padding(bottom = 12.dp)
             ) {
                 Text(
-                    text = "Wi-Fi is on 2.4 GHz (${wifiFrequencyMhz} MHz) — bandwidth is limited (~3–10 Mbps). Switch PC & tablet to 5 GHz (or choose 720p) for sharper quality and lower pen latency.",
+                    text = stringResource(R.string.home_wifi_24g_warning, wifiFrequencyMhz),
                     color = LovableTheme.colors.warn,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -317,7 +318,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "WIRELESS DISPLAY RECEIVER",
+                        text = stringResource(R.string.home_hero_eyebrow),
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -329,7 +330,7 @@ fun HomeScreen(
 
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = "SecondScreen",
+                        text = stringResource(R.string.brand_name),
                         color = Color.White,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -346,7 +347,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "More room for what's next — your PC, full size, on your tablet.",
+                    text = stringResource(R.string.home_hero_tagline),
                     color = Color.White.copy(alpha = 0.82f),
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -375,7 +376,11 @@ fun HomeScreen(
                         modifier = Modifier.height(46.dp)
                     ) {
                         Text(
-                            text = if (isStreaming) "Open session" else if (isBusy) "Ready to connect…" else "Connect to PC",
+                            text = when {
+                                isStreaming -> stringResource(R.string.home_hero_open_session)
+                                isBusy -> stringResource(R.string.home_hero_ready_to_connect)
+                                else -> stringResource(R.string.home_hero_connect_pc)
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -388,7 +393,7 @@ fun HomeScreen(
                     }
 
                     Text(
-                        text = "$deviceName · Ready to receive",
+                        text = stringResource(R.string.home_hero_device_ready, deviceName),
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -443,9 +448,9 @@ fun HomeScreen(
                             }
                             Text(
                                 text = when {
-                                    isStreaming -> "Active Display Stream"
-                                    !isDiscoverable -> "Receiver hidden • Toggle Discoverable ON to cast"
-                                    else -> "Listening for Windows Win + K casting"
+                                    isStreaming -> stringResource(R.string.home_status_active_stream)
+                                    !isDiscoverable -> stringResource(R.string.home_status_hidden)
+                                    else -> stringResource(R.string.home_status_listening)
                                 },
                                 color = LovableTheme.colors.muted,
                                 fontSize = 11.sp
@@ -456,6 +461,8 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Connection Mode Selector
+                    val wifiRouterLabel = stringResource(R.string.home_mode_wifi_router)
+                    val directP2pLabel = stringResource(R.string.home_mode_direct_p2p)
                     LovableSegmentedControl(
                         options = listOf(
                             MirrorConnectionMode.INFRASTRUCTURE_MICE,
@@ -465,8 +472,8 @@ fun HomeScreen(
                         onOptionSelected = onSelectMode,
                         labelProvider = { mode ->
                             when (mode) {
-                                MirrorConnectionMode.INFRASTRUCTURE_MICE -> "Wi-Fi Router"
-                                MirrorConnectionMode.DIRECT_P2P -> "Direct P2P"
+                                MirrorConnectionMode.INFRASTRUCTURE_MICE -> wifiRouterLabel
+                                MirrorConnectionMode.DIRECT_P2P -> directP2pLabel
                             }
                         }
                     )
@@ -506,18 +513,18 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Discoverable",
+                                        text = stringResource(R.string.home_discoverable_title),
                                         color = LovableTheme.colors.foreground,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
                                         text = when {
-                                            !isDiscoverable -> "Off • Hidden & disconnected"
-                                            justRefreshed -> "Refreshed ✓"
-                                            isStreaming -> "Streaming • Switch off to disconnect"
-                                            isDiscoveryActive -> "Visible for Win + K"
-                                            else -> "Starting broadcast..."
+                                            !isDiscoverable -> stringResource(R.string.home_discoverable_off)
+                                            justRefreshed -> stringResource(R.string.home_discoverable_refreshed)
+                                            isStreaming -> stringResource(R.string.home_discoverable_streaming)
+                                            isDiscoveryActive -> stringResource(R.string.home_discoverable_visible)
+                                            else -> stringResource(R.string.home_discoverable_starting)
                                         },
                                         color = if (!isDiscoverable) LovableTheme.colors.muted else LovableTheme.colors.accent,
                                         fontSize = 10.sp,
@@ -536,7 +543,7 @@ fun HomeScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
-                                        contentDescription = "Refresh Discovery",
+                                        contentDescription = stringResource(R.string.home_cd_refresh_discovery),
                                         tint = LovableTheme.colors.primary,
                                         modifier = Modifier.size(17.dp)
                                     )
@@ -559,15 +566,15 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     val hintText = when {
-                        !isDiscoverable -> "All discovery & stream ports closed until toggled ON"
+                        !isDiscoverable -> stringResource(R.string.home_hint_closed)
                         connectionMode == MirrorConnectionMode.DIRECT_P2P -> {
                             if (isWfdBeaconActive) {
-                                "P2P Listen + WFD Beacon active (:7236) • Ready for Win + K"
+                                stringResource(R.string.home_hint_p2p_active)
                             } else {
-                                "WFD IE inactive • Run tools/enable-wfd-p2p.ps1 (ADB) or use Wi-Fi Router"
+                                stringResource(R.string.home_hint_p2p_inactive)
                             }
                         }
-                        else -> "mDNS (:7250) + RTSP (:7236) • PC Wi-Fi must be Private"
+                        else -> stringResource(R.string.home_hint_mice)
                     }
                     Text(
                         text = hintText,
@@ -592,7 +599,7 @@ fun HomeScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.Center
                 ) {
-                    LovableLabel(text = "Connection Lifecycle")
+                    LovableLabel(text = stringResource(R.string.home_lifecycle_title))
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -677,14 +684,14 @@ fun HomeScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (isStreaming) "Active Wireless Display Source" else "How to Project from Windows",
+                    text = if (isStreaming) stringResource(R.string.home_source_active_title) else stringResource(R.string.home_source_howto_title),
                     color = LovableTheme.colors.foreground,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
             Text(
-                text = if (isStreaming) "STREAMING" else "PAIRING READY",
+                text = if (isStreaming) stringResource(R.string.home_source_badge_streaming) else stringResource(R.string.home_source_badge_ready),
                 color = if (isStreaming) LovableTheme.colors.accent else LovableTheme.colors.muted,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
@@ -752,7 +759,7 @@ fun HomeScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Session Controls", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.home_session_controls), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(imageVector = Icons.Default.ArrowOutward, contentDescription = null, modifier = Modifier.size(14.dp))
                     }
@@ -770,20 +777,20 @@ fun HomeScreen(
                 ) {
                     ConnectionStepPill(
                         stepNumber = "1",
-                        title = "Win + K",
-                        description = "Press Windows + K on your PC to open Cast",
+                        title = stringResource(R.string.home_step_1_title),
+                        description = stringResource(R.string.home_step_1_desc),
                         modifier = Modifier.weight(1f)
                     )
                     ConnectionStepPill(
                         stepNumber = "2",
-                        title = "Select $deviceName",
-                        description = "Click this tablet in the wireless display list",
+                        title = stringResource(R.string.home_step_2_title, deviceName),
+                        description = stringResource(R.string.home_step_2_desc),
                         modifier = Modifier.weight(1f)
                     )
                     ConnectionStepPill(
                         stepNumber = "3",
-                        title = "Enable Input",
-                        description = "Tick 'Allow mouse, keyboard, touch, and pen'",
+                        title = stringResource(R.string.home_step_3_title),
+                        description = stringResource(R.string.home_step_3_desc),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -800,7 +807,7 @@ fun HomeScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Receiver Capabilities",
+                    text = stringResource(R.string.home_capabilities_title),
                     color = LovableTheme.colors.foreground,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
@@ -814,7 +821,7 @@ fun HomeScreen(
                 )
             }
             Text(
-                text = "ENGINE ARCHITECTURE",
+                text = stringResource(R.string.home_capabilities_eyebrow),
                 color = LovableTheme.colors.muted,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
@@ -826,36 +833,37 @@ fun HomeScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         // 4 Real Engine Capability Cards Grid
+        val activeTag = stringResource(R.string.home_cap_active)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             CapabilityCard(
                 icon = Icons.Default.Speed,
-                title = "Hardware H.264",
-                body = "Qualcomm Snapdragon 8 Gen 3 low-latency decoder.",
-                tag = "ACTIVE",
+                title = stringResource(R.string.home_cap_hw_title),
+                body = stringResource(R.string.home_cap_hw_body),
+                tag = activeTag,
                 modifier = Modifier.weight(1f)
             )
             CapabilityCard(
                 icon = Icons.Default.TouchApp,
-                title = "Virtual Digitizer",
-                body = "Windows KMDF HIDC multi-touch & smart double-click.",
-                tag = "ACTIVE",
+                title = stringResource(R.string.home_cap_digitizer_title),
+                body = stringResource(R.string.home_cap_digitizer_body),
+                tag = activeTag,
                 modifier = Modifier.weight(1f)
             )
             CapabilityCard(
                 icon = Icons.Default.DisplaySettings,
-                title = "Native 3K (7:5)",
-                body = "3000 × 2120 EDID 1.4 panel pixel-for-pixel rendering.",
-                tag = "ACTIVE",
+                title = stringResource(R.string.home_cap_3k_title),
+                body = stringResource(R.string.home_cap_3k_body),
+                tag = activeTag,
                 modifier = Modifier.weight(1f)
             )
             CapabilityCard(
                 icon = Icons.Default.Router,
-                title = "Dual Connection",
-                body = "Infrastructure Wi-Fi Router + Direct 802.11 P2P.",
-                tag = "ACTIVE",
+                title = stringResource(R.string.home_cap_dual_title),
+                body = stringResource(R.string.home_cap_dual_body),
+                tag = activeTag,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -867,7 +875,7 @@ fun HomeScreen(
             onDismissRequest = { showGuideDialog = false },
             title = {
                 Text(
-                    text = "How to Connect from Windows",
+                    text = stringResource(R.string.home_guide_title),
                     fontWeight = FontWeight.Bold,
                     color = LovableTheme.colors.foreground
                 )
@@ -875,17 +883,17 @@ fun HomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "1. On your Windows PC, press Win + K (Cast / Project).",
+                        text = stringResource(R.string.home_guide_step_1),
                         fontSize = 13.sp,
                         color = LovableTheme.colors.foreground
                     )
                     Text(
-                        text = "2. Select '$deviceName' from the wireless display list.",
+                        text = stringResource(R.string.home_guide_step_2, deviceName),
                         fontSize = 13.sp,
                         color = LovableTheme.colors.foreground
                     )
                     Text(
-                        text = "3. Check 'Allow mouse, keyboard, touch, and pen input' for multi-touch control.",
+                        text = stringResource(R.string.home_guide_step_3),
                         fontSize = 13.sp,
                         color = LovableTheme.colors.foreground
                     )
@@ -904,14 +912,14 @@ fun HomeScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = LovableTheme.colors.primary)
                 ) {
                     Text(
-                        text = if (!isDiscoverable) "Enable Discovery" else "Refresh Discovery",
+                        text = if (!isDiscoverable) stringResource(R.string.home_guide_enable_discovery) else stringResource(R.string.home_guide_refresh_discovery),
                         color = Color.White
                     )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showGuideDialog = false }) {
-                    Text("Close", color = LovableTheme.colors.muted)
+                    Text(stringResource(R.string.action_close), color = LovableTheme.colors.muted)
                 }
             },
             containerColor = LovableTheme.colors.panel

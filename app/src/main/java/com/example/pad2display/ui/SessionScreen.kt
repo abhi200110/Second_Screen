@@ -32,10 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pad2display.R
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.ResolutionPreference
 import com.example.pad2display.media.RtpReceiverStats
@@ -89,7 +91,7 @@ fun SessionScreen(
         // Top Header
         Column(modifier = Modifier.padding(bottom = 16.dp)) {
             Text(
-                text = "Session",
+                text = stringResource(R.string.nav_session),
                 color = LovableTheme.colors.foreground,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
@@ -97,7 +99,7 @@ fun SessionScreen(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Your connection, under control.",
+                text = stringResource(R.string.session_subtitle),
                 color = LovableTheme.colors.muted,
                 fontSize = 13.sp
             )
@@ -108,14 +110,14 @@ fun SessionScreen(
             LovablePanel(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(24.dp)) {
                     Text(
-                        text = "No active session",
+                        text = stringResource(R.string.session_empty_title),
                         color = LovableTheme.colors.foreground,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Connect from Windows (Win + K) to control live session streaming.",
+                        text = stringResource(R.string.session_empty_desc),
                         color = LovableTheme.colors.muted,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
@@ -132,7 +134,7 @@ fun SessionScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Find a PC", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.action_find_pc), color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -163,7 +165,7 @@ fun SessionScreen(
                             border = BorderStroke(1.dp, LovableTheme.colors.accent.copy(alpha = 0.3f))
                         ) {
                             Text(
-                                text = "CONNECTED",
+                                text = stringResource(R.string.status_connected_upper),
                                 color = LovableTheme.colors.accent,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
@@ -188,7 +190,7 @@ fun SessionScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                LovableLabel(text = "Resolution")
+                                LovableLabel(text = stringResource(R.string.session_resolution))
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = videoFormat?.dimensionsLabel ?: resolutionPreference.title,
@@ -207,7 +209,7 @@ fun SessionScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                LovableLabel(text = "Frame rate")
+                                LovableLabel(text = stringResource(R.string.session_frame_rate))
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(verticalAlignment = Alignment.Bottom) {
                                     Text(
@@ -233,7 +235,10 @@ fun SessionScreen(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     // Display Scaling Segmented Control
-                    LovableLabel(text = "Display Scaling")
+                    val fitLabel = stringResource(R.string.scale_fit)
+                    val fillLabel = stringResource(R.string.scale_fill)
+                    val stretchLabel = stringResource(R.string.scale_stretch)
+                    LovableLabel(text = stringResource(R.string.session_display_scaling))
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
                         options = listOf(DisplayScaleMode.FIT, DisplayScaleMode.FILL_CROP, DisplayScaleMode.STRETCH),
@@ -241,9 +246,9 @@ fun SessionScreen(
                         onOptionSelected = onSelectScaleMode,
                         labelProvider = { mode ->
                             when (mode) {
-                                DisplayScaleMode.FIT -> "Fit (Aspect)"
-                                DisplayScaleMode.FILL_CROP -> "Fill (Zero Bars)"
-                                DisplayScaleMode.STRETCH -> "Stretch"
+                                DisplayScaleMode.FIT -> fitLabel
+                                DisplayScaleMode.FILL_CROP -> fillLabel
+                                DisplayScaleMode.STRETCH -> stretchLabel
                             }
                         }
                     )
@@ -251,40 +256,44 @@ fun SessionScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Audio Routing Segmented Control
+                    val speakerLabel = stringResource(R.string.audio_speaker)
+                    val muteLabel = stringResource(R.string.audio_mute)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LovableLabel(text = "Audio Routing")
-                        LovableBadge(text = if (isStreaming) audioCodecInfo else "Speaker Playback (Ready)")
+                        LovableLabel(text = stringResource(R.string.session_audio_routing))
+                        LovableBadge(text = if (isStreaming) audioCodecInfo else stringResource(R.string.session_audio_ready))
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf("Speaker", "Mute"),
-                        selectedOption = if (isAudioMuted) "Mute" else "Speaker",
+                        options = listOf(speakerLabel, muteLabel),
+                        selectedOption = if (isAudioMuted) muteLabel else speakerLabel,
                         onOptionSelected = { mode ->
-                            onToggleAudioMute(mode == "Mute")
+                            onToggleAudioMute(mode == muteLabel)
                         }
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Input Mode Segmented Control
+                    val touchStylusLabel = stringResource(R.string.session_input_touch_stylus)
+                    val viewOnlyLabel = stringResource(R.string.session_input_view_only)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LovableLabel(text = "Input Mode")
-                        LovableBadge(text = if (isTouchEnabled) "HIDC Active" else "View Only")
+                        LovableLabel(text = stringResource(R.string.session_input_mode))
+                        LovableBadge(text = if (isTouchEnabled) stringResource(R.string.session_input_hidc) else viewOnlyLabel)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf("Touch / Stylus", "View Only"),
-                        selectedOption = if (isTouchEnabled) "Touch / Stylus" else "View Only",
+                        options = listOf(touchStylusLabel, viewOnlyLabel),
+                        selectedOption = if (isTouchEnabled) touchStylusLabel else viewOnlyLabel,
                         onOptionSelected = { mode ->
-                            val wantTouch = mode == "Touch / Stylus"
+                            val wantTouch = mode == touchStylusLabel
                             if (wantTouch != isTouchEnabled) onToggleTouch()
                         }
                     )
@@ -297,14 +306,14 @@ fun SessionScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         LovableToggle(
-                            label = "Keep screen awake",
+                            label = stringResource(R.string.session_keep_awake),
                             checked = keepScreenAwake,
                             onCheckedChange = onToggleKeepScreenAwake,
                             modifier = Modifier.weight(1f)
                         )
 
                         LovableToggle(
-                            label = "Multi-touch input (UIBC)",
+                            label = stringResource(R.string.session_multitouch_uibc),
                             checked = isTouchEnabled,
                             onCheckedChange = { onToggleTouch() },
                             modifier = Modifier.weight(1f)
@@ -359,7 +368,7 @@ fun SessionScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Enter Fullscreen",
+                                text = stringResource(R.string.session_enter_fullscreen),
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
@@ -384,7 +393,7 @@ fun SessionScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Disconnect",
+                                text = stringResource(R.string.action_disconnect),
                                 color = LovableTheme.colors.danger,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
