@@ -397,6 +397,9 @@ class SecondScreenService : Service() {
                 addLog("PMT signaled video stream: ${targetCodec.displayName}")
                 videoDecoder.setCodecType(targetCodec)
             }
+            onMarkerProbeResult = { aligned, misaligned, markersSeen, totalVideoRtpPackets ->
+                addLog("[TS] M=1 probe (200): aligned=$aligned misaligned=$misaligned markers=$markersSeen videoRtp=$totalVideoRtpPackets")
+            }
         }
 
         // RTP Media Receiver (UDP port 19000)

@@ -1291,6 +1291,86 @@ class ProtocolTest {
     }
 
     @Test
+    fun testTsDemuxerMarkerAlignmentProbe() {
+        val demuxer = TsDemuxer(onVideoAccessUnit = { _, _, _ -> })
+        var result: List<Int>? = null
+        demuxer.onMarkerProbeResult = { aligned, misaligned, markers, total ->
+            result = listOf(aligned, misaligned, markers, total)
+        }
+
+        fun buildVideoTsPacket(pusi: Boolean, cc: Int): ByteArray {
+            val pkt = ByteArray(188) { 0xFF.toByte() }
+            pkt[0] = 0x47
+            pkt[1] = (((if (pusi) 1 else 0) shl 6) or 0x10).toByte()
+            pkt[2] = 0x11
+            pkt[3] = (0x10 or (cc and 0x0F)).toByte()
+            if (pusi) {
+                val pes = byteArrayOf(0x00, 0x00, 0x01, 0xE0.toByte(), 0x00, 0x00, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x41)
+                System.arraycopy(pes, 0, pkt, 4, pes.size)
+            }
+            return pkt
+        }
+
+        // Feed 201 PUSI video RTP packets all marked M=1 (simulating aligned end-of-frame marker)
+        for (i in 0..200) {
+            val ts = buildVideoTsPacket(pusi = true, cc = i and 0x0F)
+            demuxer.processRtpPayload(ts, 0, ts.size, markerBit = true)
+        }
+        assertNotNull("Probe must fire once after 200 post-marker samples", result)
+        assertEquals(200, result!![0]) // aligned
+        assertEquals(0, result!![1])   // misaligned
+        assertEquals(200, result!![2]) // markersSeen before firing
+        assertEquals(201, result!![3]) // totalVideoRtpPackets
+    }
+
+    @Test
+    fun testTsDemuxerMarkerProbeSkipsDuplicatesAndDiscontinuity() {
+        val demuxer = TsDemuxer(onVideoAccessUnit = { _, _, _ -> })
+        var result: List<Int>? = null
+        var heldLockInCallback = true
+        demuxer.onMarkerProbeResult = { aligned, misaligned, markers, total ->
+            heldLockInCallback = Thread.holdsLock(demuxer)
+            result = listOf(aligned, misaligned, markers, total)
+        }
+
+        fun buildVideoTsPacket(pusi: Boolean, cc: Int): ByteArray {
+            val pkt = ByteArray(188) { 0xFF.toByte() }
+            pkt[0] = 0x47
+            pkt[1] = (((if (pusi) 1 else 0) shl 6) or 0x10).toByte()
+            pkt[2] = 0x11
+            pkt[3] = (0x10 or (cc and 0x0F)).toByte()
+            if (pusi) {
+                val pes = byteArrayOf(0x00, 0x00, 0x01, 0xE0.toByte(), 0x00, 0x00, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x41)
+                System.arraycopy(pes, 0, pkt, 4, pes.size)
+            }
+            return pkt
+        }
+
+        // Initial PUSI packet with cc=1 (activates seenNonZeroVideoCc) and M=1
+        demuxer.processRtpPayload(buildVideoTsPacket(pusi = true, cc = 1), 0, 188, markerBit = true)
+        // Duplicate continuation packet (same cc=1, pusi=false) must be ignored and preserve prevVideoRtpHadMarker=true
+        demuxer.processRtpPayload(buildVideoTsPacket(pusi = false, cc = 1), 0, 188, markerBit = false)
+        // Next PUSI packet (cc=2, M=1) -> aligned = 1
+        demuxer.processRtpPayload(buildVideoTsPacket(pusi = true, cc = 2), 0, 188, markerBit = true)
+        // CC discontinuity continuation packet (cc=5, skipped 3..4, pusi=false, M=0) -> must NOT record misaligned, resets prevVideoRtpHadMarker=false
+        demuxer.processRtpPayload(buildVideoTsPacket(pusi = false, cc = 5), 0, 188, markerBit = false)
+        // Continuation after M=0 (cc=6, pusi=false, M=1) -> prevVideoRtpHadMarker was false, sets prevVideoRtpHadMarker=true
+        demuxer.processRtpPayload(buildVideoTsPacket(pusi = false, cc = 6), 0, 188, markerBit = true)
+
+        // Feed 199 more aligned PUSI packets (M=1) to reach 200 samples
+        var cc = 7
+        for (i in 0 until 199) {
+            demuxer.processRtpPayload(buildVideoTsPacket(pusi = true, cc = cc and 0x0F), 0, 188, markerBit = true)
+            cc++
+        }
+
+        assertNotNull("Probe must fire after 200 valid post-marker samples", result)
+        assertFalse("onMarkerProbeResult must be invoked outside synchronized(this)", heldLockInCallback)
+        assertEquals(200, result!![0]) // aligned
+        assertEquals(0, result!![1])   // misaligned
+    }
+
+    @Test
     fun testVideoDecoderOverflowPreservesQueuedIdr() {
         val decoder = VideoDecoder()
         var keyframeRequests = 0

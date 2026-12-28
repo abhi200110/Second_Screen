@@ -17,6 +17,7 @@ Governed by the 19-section [**Mandatory Git Development & Release Criteria**](.a
   2. Merge feature branch into `dev`.
   3. Validate release build on `dev` (`./gradlew.bat assembleRelease`).
   4. Merge `dev` into `main`, tag the new release version (`git tag -a vX.Y.Z`), and publish release APK.
+- **Repo Privacy & Hygiene**: Never commit secrets, keystores, `.env` files, personal OS user paths (`C:\Users\<name>`), real device ADB serials, Wi-Fi SSIDs/BSSIDs, real MAC addresses, personal LAN IPs, stray screenshots, packet captures, heap dumps, or build artifacts. Always use placeholders (`%LOCALAPPDATA%`, `<device-serial>`, `<p2p-mac>`, `<tablet-lan-ip>`, `<pc-lan-ip>`) in docs and scripts.
 - **Golden Rule**: *Feature branches are for development. `dev` is for integration. `main` is for production. No feature is complete until it is implemented, tested, verified, documented, and safely integrated.*
 
 ---
@@ -139,7 +140,7 @@ sequenceDiagram
   - [`diagnostic/DiagnosticExporter.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/diagnostic/DiagnosticExporter.kt): Text/JSON report generation, clipboard copying, and system share.
   - [`AndroidManifest.xml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/AndroidManifest.xml): Granular permissions (`NEARBY_WIFI_DEVICES` with `neverForLocation` for Android 13/14, `ACCESS_FINE_LOCATION` for <= 32).
 - Build & Artifact Verification:
-  - Local Android SDK configured at `C:\Users\abhij\AppData\Local\Android\Sdk`.
+  - Local Android SDK configured at `%LOCALAPPDATA%\Android\Sdk`.
   - Android SDK Platform 34 and Build-Tools 34.0.0 installed, all licenses accepted.
   - Successfully built debug APK: [`app-debug.apk`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build/outputs/apk/debug/app-debug.apk) (16.4 MB).
 
@@ -165,7 +166,7 @@ sequenceDiagram
   - Computes real-time packet counts, byte throughput, and live bitrate (Mbps).
 - **Live Device Verification**:
   - Deployed to physical OnePlus Pad 2 (Snapdragon 8 Gen 3, Android 16 / OxygenOS 16).
-  - Verified mDNS service discovery on Windows PC via Python `zeroconf` (`OnePlus Pad 2._display._tcp.local` on `192.168.0.197:7250`).
+  - Verified mDNS service discovery on Windows PC via Python `zeroconf` (`OnePlus Pad 2._display._tcp.local` on `<tablet-lan-ip>:7250`).
   - Verified TCP 7250 handshake from Windows PC to OnePlus Pad 2.
   - Verified 1-tap UI toggle between Mode 1 (MS-MICE, port 7250) and Mode 2 (Wi-Fi Direct, port 7236).
 
@@ -351,7 +352,7 @@ sequenceDiagram
 - **Automated Unit Testing & Build Validation**:
   - Added unit tests in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) for `wfd_idr_request` formatting, M16 Session header validation, and NAL extraction.
   - Passed `./gradlew.bat test` (100% success), `./gradlew.bat assembleDebug` (exit code 0), and `./gradlew.bat assembleRelease` (exit code 0).
-  - Deployed updated debug APK directly to OnePlus Pad 2 (`4a0a11c1`).
+  - Deployed updated debug APK directly to OnePlus Pad 2 (`<device-serial>`).
   - Hardware verified: 35,000+ continuous frames rendered at 60 FPS without freezing.
 
 ### Production Release v1.1.0 (Completed)
@@ -424,7 +425,7 @@ sequenceDiagram
 - **RTSP Server `EADDRINUSE` Race Condition Elimination (`rtsp/RtspServer.kt`)**:
   - Added a 5-attempt retry loop with exponential backoff and `SO_REUSEADDR` around `ServerSocket.bind("0.0.0.0", 7236)` to gracefully handle rapid session restarts or socket teardown without throwing `BindException`.
 - **Stale Windows Miracast Device Clearing (`scratch/unpair.ps1`)**:
-  - Discovered that Windows had cached a stale paired Association Endpoint (`SWD\WIFIDIRECT\66:65:F7:E5:CB:DA#MIRACAST`, `IsPaired=True`) from a previous test run with old WPS credentials.
+  - Discovered that Windows had cached a stale paired Association Endpoint (`SWD\WIFIDIRECT\<p2p-mac>#MIRACAST`, `IsPaired=True`) from a previous test run with old WPS credentials.
   - Cleared stale pairing cleanly via WinRT `DeviceInformationPairing.UnpairAsync()`, allowing Windows to perform a fresh discovery and handshake.
 - **P2P Disconnect False-Alarm Loop Elimination (`P2pDiagnostics.kt` & `SecondScreenService.kt`)**:
   - Identified that whenever `requestConnectionInfo()` ran while no P2P group was active (such as on activity resume or network events), it was unconditionally triggering `onP2pDisconnected()`.
@@ -457,7 +458,7 @@ sequenceDiagram
 - **Automated Test Suite Expansion & Release Validation**:
   - Added unit tests in `UibcTest.kt` verifying ABNF capability syntax, port persistence across M4/M14, and combined M5 trigger/UIBC handling.
   - Passed `./gradlew.bat test` (100% pass across all variants), `./gradlew.bat assembleDebug`, and `./gradlew.bat assembleRelease`.
-  - Installed and verified live on physical OnePlus Pad 2 (`4a0a11c1`).
+  - Installed and verified live on physical OnePlus Pad 2 (`<device-serial>`).
 
 ### UIBC Touch Click Precision & Auto-Dismiss Overlay Fix (Completed)
 - **Cursor Positioning Before Mouse Down (`MainActivity.kt`)**:
@@ -634,7 +635,7 @@ sequenceDiagram
 - **Verification & Deployment**:
   - 100% unit tests passing (`./gradlew.bat test`, 25/25 test cases).
   - Both debug and release builds verified clean (`./gradlew.bat assembleDebug assembleRelease`).
-  - Successfully deployed to physical OnePlus Pad 2 (`4a0a11c1`) via ADB and verified live via on-device screenshots across both light and dark themes.
+  - Successfully deployed to physical OnePlus Pad 2 (`<device-serial>`) via ADB and verified live via on-device screenshots across both light and dark themes.
   - Merged into `dev` branch per Git workflow rules.
 
 
@@ -763,7 +764,7 @@ sequenceDiagram
 - **Verification & Deployment**:
   - 100% unit tests passing (`./gradlew.bat test`, 49/49 test cases).
   - Both debug and release builds verified clean (`./gradlew.bat assembleDebug assembleRelease`).
-  - Installed and verified live on physical OnePlus Pad 2 (`4a0a11c1`) with confirmed UIBC touch event delivery over TCP port 50000.
+  - Installed and verified live on physical OnePlus Pad 2 (`<device-serial>`) with confirmed UIBC touch event delivery over TCP port 50000.
 
 
 ### Protocol Bug Fix: UIBC Touch Lift-Off Contact Count & Driver Sanitization (Completed)
@@ -860,9 +861,9 @@ sequenceDiagram
   - Updated `SecondScreenService` with unified `_activeStreamStats`, Wi-Fi disconnect immunity (`networkMonitor.onNetworkLost` ignored in `WIRED_USB`), and notification/watchdog/UI telemetry for TCP `:19001`.
 - **Windows `.NET 10` USB Companion Sender (`tools/usb-sender/`)**:
   - Created zero-NuGet `SecondScreenUsbSender.csproj` (`net10.0-windows`) with `AdbBridge.cs` (`forward tcp:7236`, `forward tcp:19001`, `reverse tcp:50000`), `MfH264Encoder.cs` (`CLSID_CMSH264EncoderMFT` NV12 low-latency encoder + secure-desktop `Win32Exception` fallback), `MpegTsMuxer.cs` (PAT/PMT/`0x1011` PES + 4B USB TCP framing), `UibcInputServer.cs` (reverse HIDC MultiTouch & Mouse -> Win32 `SendInput`), `Program.cs`, and [`tools/usb-sender/README.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/README.md).
-- **Testing & Hardware Verification (`OnePlus Pad 2 / 4a0a11c1`)**:
+- **Testing & Hardware Verification (`OnePlus Pad 2 / <device-serial>`)**:
   - Added `ProtocolTest` regression coverage for `MirrorConnectionMode.WIRED_USB` and `TcpMediaReceiver` loopback framing & bounds validation.
-  - Verified live 12-second `1920x1080 @ 30 FPS` USB stream on physical OnePlus Pad 2 (`4a0a11c1`): `RtspServer` + `TcpMediaReceiver` bound cleanly (`:7236`, `:19001`), Qualcomm `c2.qti.avc.decoder` decoded/rendered live `1920x1088` frames (`discardFps=0`), and 15 injected UIBC touch/swipe events arrived cleanly over `adb reverse tcp:50000`.
+  - Verified live 12-second `1920x1080 @ 30 FPS` USB stream on physical OnePlus Pad 2 (`<device-serial>`): `RtspServer` + `TcpMediaReceiver` bound cleanly (`:7236`, `:19001`), Qualcomm `c2.qti.avc.decoder` decoded/rendered live `1920x1088` frames (`discardFps=0`), and 15 injected UIBC touch/swipe events arrived cleanly over `adb reverse tcp:50000`.
 
 
 ### Wired USB Without USB Debugging — USB Tethering / RNDIS-NCM (`feature/usb-tethering-rndis`)
@@ -879,7 +880,7 @@ sequenceDiagram
 - **Verification**:
   - Plan & Code reviewed via subagents (`fbdb7f4c`, `68727f1f`); all findings fixed and covered by new `ProtocolTest` assertions (`testTcpMediaReceiverPeerAdmissionAndFastReconnect`, `testNetworkMonitorUsbTetherHelpers`, `testRtspWiredUsbPeerGuardAndPresentationUrlScope`).
   - `dotnet build tools\usb-sender\SecondScreenUsbSender.csproj` passed (0 warnings, 0 errors); `.\gradlew.bat test assembleDebug assembleRelease --no-daemon` passed (`BUILD SUCCESSFUL`).
-  - Verified live on OnePlus Pad 2 (`4a0a11c1`): unauthorized Wi-Fi connections on `192.168.0.197:7236` and `:19001` rejected during `WIRED_USB` mode; live `1920x1080 @ 30 FPS` stream regression passed (`154 frames`); `dumpsys tethering` confirmed `mUsbTetheringFunction: RNDIS` matching `NetworkMonitor`. (Live `--mode tether` over active RNDIS switch awaits toggling **USB tethering** on the tablet UI without interrupting ADB.)
+  - Verified live on OnePlus Pad 2 (`<device-serial>`): unauthorized Wi-Fi connections on `<tablet-lan-ip>:7236` and `:19001` rejected during `WIRED_USB` mode; live `1920x1080 @ 30 FPS` stream regression passed (`154 frames`); `dumpsys tethering` confirmed `mUsbTetheringFunction: RNDIS` matching `NetworkMonitor`. (Live `--mode tether` over active RNDIS switch awaits toggling **USB tethering** on the tablet UI without interrupting ADB.)
 
 
 ### USB & Log Pipeline Cleanup (`fix/usb-logs-teardown-perf`)
@@ -895,7 +896,7 @@ sequenceDiagram
   - Fixed `tools/usb-sender/Program.cs` so `Ctrl+C` / `--seconds` cancellation always dispatches RTSP `TEARDOWN` before closing the socket, and added an M3 UDP-mode warning if the tablet is not in `Wired USB`.
 - **Verification**:
   - Added `testRtspCleanTeardownAndUsbSetupTransportAndLargeTcpFrame` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
-  - Verified live on `OnePlus Pad 2 / 4a0a11c1` (`pid 12058`, 10s RNDIS tether run, `200 frames`): zero `LOG_FLOWCTRL`, single `c2.qti.avc.decoder` init (`1920x1088`, `discardFps=0`), zero `AudioTrack` waste, and clean `TEARDOWN` -> standby transition.
+  - Verified live on `OnePlus Pad 2 / <device-serial>` (`pid 12058`, 10s RNDIS tether run, `200 frames`): zero `LOG_FLOWCTRL`, single `c2.qti.avc.decoder` init (`1920x1088`, `discardFps=0`), zero `AudioTrack` waste, and clean `TEARDOWN` -> standby transition.
 
 
 ### Driverless AOA 2.0 WinUSB & Windows System Tray Watcher (`feature/usb-aoa-winusb-tray`)
@@ -909,7 +910,7 @@ sequenceDiagram
   - Created [`TrayWatchRunner.cs`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/TrayWatchRunner.cs): single-instance `Mutex`, dedicated `ApartmentState.STA` `NotifyIcon` + context menu (Connect/Disconnect/Pause/Mode/Resolution/`Run at Windows Sign-In`), and 2s auto-connect watcher polling `OpenExistingAoa -> Tether -> ADB -> TrySwitchAndOpenAoa`.
   - Updated [`Program.cs`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/Program.cs), [`UibcInputServer.cs`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/UibcInputServer.cs), and [`README.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/README.md) with unified `RunMiracastSessionCoreAsync`, `Content-Length`-framed `TryPopRtspMessage`, raw `CH_MEDIA` (`188*N` TS) transfer, and direct AOA `InjectFullPacket` HIDC injection without binding TCP `:50000`.
 - **Verification Status**:
-  - **VERIFIED**: Reviewed via subagent (`32be9023`); all 4 HIGH, 4 MEDIUM, and 5 LOW findings resolved. `ProtocolTest.testAoaMultiplexerRoundTripZlpAndValidation`, full Gradle `test assembleDebug assembleRelease`, and `dotnet build tools\usb-sender\SecondScreenUsbSender.csproj` (`0` warnings, `0` errors) passed. Deployed `app-debug.apk` to physical `OnePlus Pad 2 / 4a0a11c1` (clean cold startup, zero crashes) and verified live `--tray --mode auto --seconds 3` STA watcher + `Ethernet 2` RNDIS (`10.250.80.186 -> 10.250.80.40`) auto-detection & clean exit.
+  - **VERIFIED**: Reviewed via subagent (`32be9023`); all 4 HIGH, 4 MEDIUM, and 5 LOW findings resolved. `ProtocolTest.testAoaMultiplexerRoundTripZlpAndValidation`, full Gradle `test assembleDebug assembleRelease`, and `dotnet build tools\usb-sender\SecondScreenUsbSender.csproj` (`0` warnings, `0` errors) passed. Deployed `app-debug.apk` to physical `OnePlus Pad 2 / <device-serial>` (clean cold startup, zero crashes) and verified live `--tray --mode auto --seconds 3` STA watcher + `Ethernet 2` RNDIS (`10.250.80.186 -> 10.250.80.40`) auto-detection & clean exit.
   - **PARTIALLY VERIFIED**: Full live AOA (`VID_18D1&PID_2D00`) bulk streaming awaits installing a signed/Zadig WinUSB binding on the switched `VID_18D1` accessory interface (not swapped during automated run to avoid interrupting active ADB).
 
 
@@ -926,7 +927,7 @@ sequenceDiagram
   - [`UibcManager.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcManager.kt), [`AdbBridge.cs`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/AdbBridge.cs), [`MpegTsMuxer.cs`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/MpegTsMuxer.cs), [`Program.cs`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/tools/usb-sender/Program.cs), [`gradle-wrapper.properties`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/gradle/wrapper/gradle-wrapper.properties): Pen descriptor dispatch (`HidType.SINGLE_TOUCH`), instance-guarded UIBC `finally`, safe `ArgumentList` + async stderr in `AdbBridge`, real MPEG-2 CRC-32 in PAT/PMT, `TryPopRtspMessage`-based RTSP handshake framing in `Program.cs`, and Gradle `8.14.8` wrapper upgrade with `distributionSha256Sum`.
 - **Verification**:
   - **VERIFIED**: `71` release unit tests pass (`0` failures), `lintDebug` (`0` errors), `assembleDebug`, `assembleRelease`, and `dotnet build` (`0` warnings, `0` errors) pass on Gradle `8.14.8`.
-  - **PENDING DEVICE TEST**: `OnePlus Pad 2 (4a0a11c1)` was not connected via USB at handoff; hardware audio/UIBC/streaming re-validation awaits cable attach.
+  - **PENDING DEVICE TEST**: `OnePlus Pad 2 (<device-serial>)` was not connected via USB at handoff; hardware audio/UIBC/streaming re-validation awaits cable attach.
 
 
 ### Production Release v1.4.0: Wired USB Suite, Windows System Tray & Audit Hardening
@@ -953,10 +954,10 @@ sequenceDiagram
 - **GitHub Release Status**: `v1.4.0` published via GitHub Actions `workflow_dispatch` ([run 47510409720](https://github.com/abhi200110/Second_Screen/actions/runs/47510409720)) with `SecondScreen-v1.4.0.apk`, `SecondScreenUsbSender-v1.4.0-win-x64.zip`, and `SHA256SUMS.txt` attached.
 
 ### Hardware & Integration Validation (`v1.4.0` on Physical OnePlus Pad 2)
-- **Device**: `OnePlus Pad 2` (`OPD2403`, serial `4a0a11c1`), Android `16`, Build `OPD2403_16.0.5.1302(EX01)`
+- **Device**: `OnePlus Pad 2` (`OPD2403`, serial `<device-serial>`), Android `16`, Build `OPD2403_16.0.5.1302(EX01)`
 - **Regression Suite**: `./gradlew.bat test lint --no-daemon` (`71` release unit tests, `0` failures, `0` skipped; `lint` pass) and `dotnet build tools/usb-sender/SecondScreenUsbSender.csproj -c Release` (`0` warnings, `0` errors).
 - **Release APK Startup & UI (`com.example.pad2display`)**: `SecondScreenService` foreground active (`foregroundId=1001`); verified navigation across `Overview`, `Session`, `Mirror`, and `Settings` tabs and `Wi-Fi Router (MS-MICE)` / `Direct 802.11 P2P` / `Wired USB` mode switches with zero `FATAL` or `AndroidRuntime` crashes.
-- **Wireless `[MS-MICE]` Over Wi-Fi (`192.168.0.197`)**: Verified `MdnsAdvertiser.wlan0` registration (`_display._tcp` & `_miracast._tcp` on port `7250` with `wfd_ctrl_port=7236` and `container_id`) and executed full `SOURCE_READY` (`0x01`) -> reverse RTSP TCP connect -> `M1` -> `M2` -> `M3` -> `M4` -> `M5` -> `M6` (`Session: 98765432`) -> `M7` -> sink `SET_PARAMETER wfd_idr_request` -> `M16` Keep-Alive -> `TEARDOWN` handshake.
+- **Wireless `[MS-MICE]` Over Wi-Fi (`<tablet-lan-ip>`)**: Verified `MdnsAdvertiser.wlan0` registration (`_display._tcp` & `_miracast._tcp` on port `7250` with `wfd_ctrl_port=7236` and `container_id`) and executed full `SOURCE_READY` (`0x01`) -> reverse RTSP TCP connect -> `M1` -> `M2` -> `M3` -> `M4` -> `M5` -> `M6` (`Session: 98765432`) -> `M7` -> sink `SET_PARAMETER wfd_idr_request` -> `M16` Keep-Alive -> `TEARDOWN` handshake.
 - **Wired USB & UIBC (`ADB` Tunnel + `--tray`)**: Verified `1920x1080 @ 60 FPS` (`367` frames, reconnect `242` frames, `--tray --mode auto` `226` frames) and `3000x2120 @ 60 FPS` (`158` frames), confirming simultaneous `ESTABLISHED` sockets on `:7236` (RTSP), `:19001` (Media), and `:50000` (UIBC reverse TCP), plus `SurfaceView` `NATIVE_WINDOW_API_MEDIA` (`api:3`) attach/detach and `BufferPoolAccessor2.0` (`425/430` recycle/alloc).
 - **Workspace Cleanup**: Added `release/` and `*.idsig` to [`.gitignore`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.gitignore) (`fix/ignore-release-artifacts`).
 - **Pending Interactive-Only Checks**: Live desktop DXGI visual rendering & speaker audio playback (background shell sessions see invalid DXGI handle), live Windows `Win + K` casting session, and AOA 2.0 WinUSB (`VID_18D1&PID_2D00`) INF binding.
@@ -976,7 +977,7 @@ sequenceDiagram
   - Upgraded WFD H.264 level bitmask to `1f` (Levels 3.1–4.2) for `FHD_1080P`, `WUXGA_1200P`, and `AUTO_MULTI` (`0f` for `HD_720P`), persisted chosen `ResolutionPreference` in `SharedPreferences`, added `KEY_PRIORITY = 0` + `KEY_OPERATING_RATE = 120` hints, tightened decoder queue cap to `24` frames with `awaitingKeyframe` IDR resync, and increased RTSP `soTimeout` to `45s`.
 - **Verification**:
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`73` release unit tests, `0` failures, `0` skipped; `lint` pass).
-  - Verified live on `OnePlus Pad 2 (4a0a11c1)`: zero duplicate `Pad2MiceMulticastLock` entries on Android 16, `MS-MICE` M3 `wfd_video_formats: 40 00 02 1f ...` (`[MS-MICE E2E PASS]`), `Exit` notification PendingIntent present, and `cmd activity stack remove` (`onTaskRemoved`) confirmed zero remaining services, ports (`:7236`/`:7250`), mDNS advertisers, or notifications.
+  - Verified live on `OnePlus Pad 2 (<device-serial>)`: zero duplicate `Pad2MiceMulticastLock` entries on Android 16, `MS-MICE` M3 `wfd_video_formats: 40 00 02 1f ...` (`[MS-MICE E2E PASS]`), `Exit` notification PendingIntent present, and `cmd activity stack remove` (`onTaskRemoved`) confirmed zero remaining services, ports (`:7236`/`:7250`), mDNS advertisers, or notifications.
   - **Live Wi-Fi 1080p60 RTP Test**: Streamed `590` Media Foundation H.264 frames (`766` RTP PT=33 UDP packets over Wi-Fi `:19000`); `dumpsys wifi` verified `WifiLock{SecondScreen:WirelessStreamLock type=4}` (`Current operation mode: 4`) actively held mid-stream and completely released on `TEARDOWN`; mDNS advertising paused mid-stream and restored on standby; `c2.qti.avc.decoder` decoded `1920x1088` with `discardFps=0`.
 
 ### Direct P2P Listen Mode & WFD Beacon Discovery Fix (`fix/p2p-discovery-wfd-listening`)
@@ -989,7 +990,7 @@ sequenceDiagram
   - Kept `startListening()` strictly inside the app (`com.example.pad2display`) rather than `WfdShellHelper` (`systemContext`) to prevent `WorkSource` mismatches in `WifiP2pServiceImpl`.
 - **Verification**:
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`74` release unit tests, `0` failures, `0` skipped; `lint` pass).
-  - Live on `OnePlus Pad 2 (4a0a11c1)` + Windows PC: verified `P2P Listen + WFD Beacon active (:7236) • Ready for Win + K` in UI, `mDiscoveryStarted true`, `mListenStarted true`, `app_process` (`UID 2000`) active, and Windows `ProjectionManager.GetDeviceSelector()` (`Win + K`) + `WiFiDirectDevice` watchers both discovered **`OnePlus Pad 2 | addr=66:65:F7:E5:CB:DA | present=True | svcs=Miracast`**.
+  - Live on `OnePlus Pad 2 (<device-serial>)` + Windows PC: verified `P2P Listen + WFD Beacon active (:7236) • Ready for Win + K` in UI, `mDiscoveryStarted true`, `mListenStarted true`, `app_process` (`UID 2000`) active, and Windows `ProjectionManager.GetDeviceSelector()` (`Win + K`) + `WiFiDirectDevice` watchers both discovered **`OnePlus Pad 2 | addr=<p2p-mac> | present=True | svcs=Miracast`**.
 
 ### Pre-v1.4.1 Code Review & Audit Fix Remediation (`fix/audit-v1.4.1-findings`)
 - **Service Shutdown-to-Reopen Lifecycle Fix ([`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
@@ -1003,7 +1004,7 @@ sequenceDiagram
 - **Tests & Verification**:
   - Added `testServiceResumeFromShutdownRestoresForegroundWatchdogAndDiscoverable` and `testWfdFallbackStatusReportsActiveShellBeaconWhenAppDisables` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in Debug & Release, `0` skipped, `0` failures, `0` errors; `lint`: `0` errors; `0` Kotlin compiler deprecation warnings).
-  - Live device check on `OnePlus Pad 2 (4a0a11c1)`: installed debug APK, confirmed foreground service (`foregroundId=1001`) + non-exported service security enforcement, and verified `tools\enable-wfd-p2p.ps1 -Serial 4a0a11c1` exited `0` (`UID 2000 PID 13874`).
+  - Live device check on `OnePlus Pad 2 (<device-serial>)`: installed debug APK, confirmed foreground service (`foregroundId=1001`) + non-exported service security enforcement, and verified `tools\enable-wfd-p2p.ps1 -Serial <device-serial>` exited `0` (`UID 2000 PID 13874`).
 
 ### Production Release v1.4.1: Wireless Stability, Direct P2P Listen Fix & Audit Hardening (`fix/release-v1.4.1`)
 - **Version**: `1.4.1` (`versionCode = 6` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
@@ -1025,16 +1026,16 @@ sequenceDiagram
 - **Tests & Verification**:
   - Updated [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) for 2 wireless modes, loopback/subnet checks, RTSP URL scope, and standard UDP clean `TEARDOWN`.
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`29` unit tests in Debug & Release, `0` failures, `0` skipped; `lint`: `0` errors).
-  - Live hardware smoke test on `OnePlus Pad 2 (4a0a11c1)`: `adb install -r app-debug.apk` succeeded (`28s`), launched `MainActivity`, confirmed `SecondScreenService` foreground active (`foregroundId=1001`) with zero `FATAL` or `AndroidRuntime` errors.
+  - Live hardware smoke test on `OnePlus Pad 2 (<device-serial>)`: `adb install -r app-debug.apk` succeeded (`28s`), launched `MainActivity`, confirmed `SecondScreenService` foreground active (`foregroundId=1001`) with zero `FATAL` or `AndroidRuntime` errors.
 
 ### Production Release v1.5.0: Streamlined Wireless-Only Receiver (`fix/release-v1.5.0`)
 - **Version**: `1.5.0` (`versionCode = 7` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
 - **Release Branch**: `main`
 - **Git Tag**: [`v1.5.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.5.0)
-- **Live Windows 11 `Win + K` Hardware Verification (`OnePlus Pad 2` / `4a0a11c1`)**:
+- **Live Windows 11 `Win + K` Hardware Verification (`OnePlus Pad 2` / `<device-serial>`)**:
   - `uiautomator` verified 2-mode UI (`Wi-Fi Router`, `Direct P2P`) with zero `Wired USB` elements.
   - Real Windows 11 `MSMiracastSource/10.00.26100.9974` (`192.168.137.1:7236`, Session `1328242865`) streamed **`4,801+` frames** at **`[1920*1280]`** (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`) via `c2.qti.avc.decoder` with `WifiLock type=4` (`WIFI_MODE_FULL_LOW_LATENCY`) held cleanly and bidirectional `M16` Keep-Alive probes (`200 OK`).
-  - Verified `WLAN · 5 GHz (MS-MICE)` startup and TCP `:7250` reachability from Windows PC (`192.168.0.198 -> 192.168.0.197:7250`).
+  - Verified `WLAN · 5 GHz (MS-MICE)` startup and TCP `:7250` reachability from Windows PC (`<pc-lan-ip> -> <tablet-lan-ip>:7250`).
 
 ### Milestone 13 & 14: In-Player Display Controls & Latency Profiles (`feature/m13-m14-display-latency-profiles`)
 - **Latency Profiles ([`ResolutionPreference.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/ResolutionPreference.kt), [`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt), [`RtspServer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/rtsp/RtspServer.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt))**:
@@ -1048,7 +1049,7 @@ sequenceDiagram
 - **Tests & Verification**:
   - Added `testLatencyProfileThresholdsAndLiveQueueTrim`, `testRtspMicrosoftMaxBitrateReflectsLatencyProfile`, and `testDisplayRotationLockEntriesComplete` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`32` unit tests in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) / `76` total per variant, `0` skipped, `0` failures; `lint` `0` errors).
-  - Live `Win + K` `com.example.pad2display` stream was active on `OnePlus Pad 2 (4a0a11c1)` at verification time; left undisturbed so hardware UI testing of the new player overlay awaits restarting onto the new build.
+  - Live `Win + K` `com.example.pad2display` stream was active on `OnePlus Pad 2 (<device-serial>)` at verification time; left undisturbed so hardware UI testing of the new player overlay awaits restarting onto the new build.
 
 ### M13–M14 Code Review Remediation (`fix/m13-m14-review-fixes`)
 - **UI Side-Effect & Brightness Fixes ([`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt))**:
@@ -1060,7 +1061,7 @@ sequenceDiagram
 - **Tests & Verification**:
   - Added `testLatencyProfileFromNameAndQueueResetAfterIdr` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt).
   - `.\gradlew.bat test lint assembleDebug assembleRelease --no-daemon`: `BUILD SUCCESSFUL` (`77` unit tests per variant — `33` in `ProtocolTest`, `10` `AudioTest`, `7` `HevcTest`, `4` `NetworkRecoveryTest`, `6` `StylusTest`, `17` `UibcTest`, `0` failed, `0` skipped; `lint`: `0` errors, `30` pre-existing warnings).
-  - **Live Hardware & `Win + K` E2E Verification (`OnePlus Pad 2` / `4a0a11c1`)**:
+  - **Live Hardware & `Win + K` E2E Verification (`OnePlus Pad 2` / `<device-serial>`)**:
     - Installed `com.example.pad2display.debug`, verified `SecondScreenService` foreground (`foregroundId=1001`), mDNS `_display._tcp` & `_miracast._tcp` on port `7250`, and Settings Latency Profile switching + `secondscreen_prefs.xml` persistence (`ULTRA_LOW_LATENCY` / `BALANCED`).
     - Confirmed live Windows `Win + K` streaming (`192.168.137.1:7236`, Session `1852069280`, `17,701+` frames displayed via `c2.qti.avc.decoder` with `M16` Keep-Alive probes `200 OK`) and user-verified in-player Rotation Lock, smooth Brightness Slider, and Latency Profile overlay behavior.
 
@@ -1082,7 +1083,7 @@ sequenceDiagram
 - **Player Touch State Sync & Link Visibility ([`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt))**:
   - Unified `MainAppScaffold` touch state directly with `uibcState.isTouchEnabled` / `service?.setTouchEnabled(...)` and updated the fullscreen player banner & button to display `"Touch: No Link"` / `"Connecting…"` when `!uibcState.isConnected`.
 - **Live Hardware Diagnosis & HIDC Absolute Mouse Support ([`UibcProtocol.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcProtocol.kt), [`UibcManager.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcManager.kt))**:
-  - Verified on Windows 11 (`MSMiracastSource/10.00.26100.10248`) + physical `OnePlus Pad 2 (4a0a11c1)` over Direct P2P: `GENERIC`-only M3 (`hidc_cap_list=none`) causes Windows to skip opening port `50000`, `MultiTouch` with Feature Report `0x55` causes `WUDFHost`/`VHF` to surprise-remove the touchscreen (`CM_PROB_PHANTOM`) because UIBC cannot serve `GET_FEATURE`, and `MultiTouch` without Feature Report leaves `cMaxContacts = 0` so `win32k` ignores touch reports.
+  - Verified on Windows 11 (`MSMiracastSource/10.00.26100.10248`) + physical `OnePlus Pad 2 (<device-serial>)` over Direct P2P: `GENERIC`-only M3 (`hidc_cap_list=none`) causes Windows to skip opening port `50000`, `MultiTouch` with Feature Report `0x55` causes `WUDFHost`/`VHF` to surprise-remove the touchscreen (`CM_PROB_PHANTOM`) because UIBC cannot serve `GET_FEATURE`, and `MultiTouch` without Feature Report leaves `cMaxContacts = 0` so `win32k` ignores touch reports.
   - Added `WINDOWS_MOUSE_REPORT_DESCRIPTOR` + `buildHidcAbsoluteMouseReportPacket` (`HidType.MOUSE`, 3 buttons + 15-bit `0..32767` X/Y without requiring Feature Reports or Scan Time) and routed HIDC touch, drag, click, and right-click through Absolute Mouse while preserving `SINGLE_TOUCH` pen and `GENERIC` fallback.
 - **Code Review Fixes ([`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt), [`UibcManager.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcManager.kt), [`RtspServer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/rtsp/RtspServer.kt))**:
   - Separated `longPressTriggered` from `isDragging` in `FullscreenPlayerScreen.kt` so post-right-click finger movement/lift does not emit stray `MOUSE_MOVE` or `LEFT_MOUSE_UP_TOUCH_UP` events onto open Windows context menus.
@@ -1124,10 +1125,10 @@ sequenceDiagram
 - **Verification**:
   - Added regression tests across [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) (+5, incl. `testRtpReceiverTracksLossOutOfOrderAndRollover`), [`UibcTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/UibcTest.kt) (+3), and [`AudioTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/AudioTest.kt) (+1); updated `testRtspSplitEnableAndPortNegotiationWithCategoryParsing` to assert `onUibcDisabled` on clearing all categories.
   - `.\gradlew.bat clean test lint assembleDebug assembleRelease`: `BUILD SUCCESSFUL` (`91` unit tests per variant — `38` `ProtocolTest`, `25` `UibcTest`, `11` `AudioTest`, `7` `HevcTest`, `4` `NetworkRecoveryTest`, `6` `StylusTest`; `0` failures, `0` skipped; `lint`: `0` errors, `12` warnings down from `30` — zero app-code/resource/UI warnings; only SDK/dependency versions and expected `PrivateApi` remain).
-  - **OnePlus Pad 2 (`4a0a11c1`, Android 17 / SDK 37) Smoke Test & Live Windows 11 Direct P2P Verification**: Installed `app-debug.apk`, cold-launched `MainActivity` (`899 ms`), verified `SecondScreenService` foreground (`types=0x12`), TCP listeners `:7236` & `:7250`, dynamic device name `OnePlus Pad 2` registered for both `_display._tcp` and `_miracast._tcp` on port `7250`, and `0` `AndroidRuntime:E` crashes. Live Windows 11 (`MSMiracastSource/10.00.26100.10248`) Direct P2P (`192.168.137.36` ↔ `192.168.137.1`) verified `Session 38256686`, RTSP `:7236` `ESTAB` with bidirectional M16 keep-alives (`200 OK`), UIBC `:50000` `ESTAB`, `c2.qti.avc.decoder` `1920x1080 (16:9)` (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`, `8,401+` frames, `53,693+` RTP pkts @ `2.9 Mbps`), and `48 kHz` Stereo `FLAG_LOW_LATENCY` `AudioTrack` (`state:started`, `mutedState:none`). (Visual UIBC touch/drag/stylus confirmation on Windows and MS-MICE ↔ Direct P2P switch check pending user confirmation.)
+  - **OnePlus Pad 2 (`<device-serial>`, Android 17 / SDK 37) Smoke Test & Live Windows 11 Direct P2P Verification**: Installed `app-debug.apk`, cold-launched `MainActivity` (`899 ms`), verified `SecondScreenService` foreground (`types=0x12`), TCP listeners `:7236` & `:7250`, dynamic device name `OnePlus Pad 2` registered for both `_display._tcp` and `_miracast._tcp` on port `7250`, and `0` `AndroidRuntime:E` crashes. Live Windows 11 (`MSMiracastSource/10.00.26100.10248`) Direct P2P (`<tablet-p2p-ip>` ↔ `192.168.137.1`) verified `Session 38256686`, RTSP `:7236` `ESTAB` with bidirectional M16 keep-alives (`200 OK`), UIBC `:50000` `ESTAB`, `c2.qti.avc.decoder` `1920x1080 (16:9)` (`inputFps=60, outputFps=60, renderFps=60, discardFps=0`, `8,401+` frames, `53,693+` RTP pkts @ `2.9 Mbps`), and `48 kHz` Stereo `FLAG_LOW_LATENCY` `AudioTrack` (`state:started`, `mutedState:none`). (Visual UIBC touch/drag/stylus confirmation on Windows and MS-MICE ↔ Direct P2P switch check pending user confirmation.)
 
 ### Pen / Stylus Latency & Jank Fixes (`fix/p2p-uibc-touch`)
-- **Live Diagnosis on OnePlus Pad 2 (`4a0a11c1`, Android 17 / SDK 37, Windows 11 Direct P2P)**:
+- **Live Diagnosis on OnePlus Pad 2 (`<device-serial>`, Android 17 / SDK 37, Windows 11 Direct P2P)**:
   - Observed `33.76%` janky frames (`95` Slow UI thread, `387` High input latency, `99th percentile 113 ms`, `53%` CPU / `28%` kernel) and 12 `wfd_idr_request` dispatches in ~50 s (`CSeq 50–66`) with FPS dips (`60 → 11 → 0 → 8`).
 - **Targeted Fixes ([`UibcManager.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/uibc/UibcManager.kt), [`VideoDecoder.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/VideoDecoder.kt), [`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt), [`RtspServer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/rtsp/RtspServer.kt), [`ResolutionPreference.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/ResolutionPreference.kt), [`NetworkMonitor.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/NetworkMonitor.kt), [`HomeScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/HomeScreen.kt), [`DeveloperScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/DeveloperScreen.kt), [`SessionScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/SessionScreen.kt))**:
   - **UIBC & Stylus (`UibcManager`, `FullscreenPlayerScreen`)**: Wrapped UIBC output stream in `BufferedOutputStream(1024)` so burst `flush()` genuinely coalesces writes; set `trafficClass = 0xB8` (DSCP EF); separated UI event throttle (`80 ms`, clamped pressure, immediate `HOVER ↔ DOWN ↔ UP` via `lastStylusDown`) from writer-local `lastCounterPublishMs` with drain-flush so final `packetsSent` never drops; added single-pointer stylus fast path, palm/multi-touch `ACTION_POINTER_DOWN`/`ACTION_POINTER_UP` stylus lift handling + `longPressJob` cancellation, and `60 Hz` `ACTION_HOVER_MOVE` throttling.
@@ -1154,7 +1155,7 @@ sequenceDiagram
   - `.\gradlew.bat test lint assembleDebug assembleRelease`: `BUILD SUCCESSFUL` (`100` unit tests per variant — `ProtocolTest`: 43, `UibcTest`: 26, `AudioTest`: 11, `StylusTest`: 9, `HevcTest`: 7, `NetworkRecoveryTest`: 4; `0` failures, `0` errors, `0` skipped; `lint`: `0` errors, `12` warnings).
 
 ### Live Hardware Low-Latency Decoder, Burst Overflow & Full-Screen Top-Edge Reveal (`fix/p2p-uibc-touch`)
-- **Hardware Findings on OnePlus Pad 2 (`4a0a11c1`, Android 17 / SDK 37)**:
+- **Hardware Findings on OnePlus Pad 2 (`<device-serial>`, Android 17 / SDK 37)**:
   - Baseline live stream improved significantly after previous batch: jank `33.76% → 10.75%`, 90th UI frame `57–113 ms → 29 ms`, app CPU `53% → 24.1%`, `0` crashes, `0` `no decoder input buffer`, and `0` RTP `M=1` marker bits observed (confirming `flushOnMarker = false` default is correct for Windows 11 `MSMiracastSource`).
   - Remaining lag root causes confirmed via `dumpsys media.player` / `media.metrics` / logcat: `MediaCodec.createDecoderByType()` chose `c2.qti.avc.decoder` (`low-latency.on=0`, `frame-rate=1`, `num-output-slots=15`, `latency.avg=31.4 ms`, `max=1,215 ms`) instead of Qualcomm's `c2.qti.avc.decoder.low_latency`; `16/16` burst overflow with IDR at index `0` caused `11` overflows in `6 ms` + `21` `wfd_idr_request`s (FPS dips `59 → 15–22 FPS`); top-edge reveal swipe missed the top black letterbox bar in `FIT` mode because it was attached only to `SurfaceView`.
 - **Minimal, Zero-Polling Fixes**:
@@ -1163,7 +1164,7 @@ sequenceDiagram
   - Updated `testVideoDecoderOverflowPreservesQueuedIdr` in [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt) to assert IDR-at-head burst absorption without `awaitingKeyframe` or IDR spam.
 - **Verification**:
   - `.\gradlew.bat test lint assembleDebug assembleRelease`: `BUILD SUCCESSFUL` (`100` unit tests per variant, `0` failures, `0` errors, `0` skipped; `lint`: `0` errors, `12` warnings).
-  - **OnePlus Pad 2 (`4a0a11c1`, Android 17 / SDK 37, Windows 11 Direct P2P `1920×1080` @ 2.4 GHz)**:
+  - **OnePlus Pad 2 (`<device-serial>`, Android 17 / SDK 37, Windows 11 Direct P2P `1920×1080` @ 2.4 GHz)**:
     - Confirmed `c2.qti.avc.decoder.low_latency` active with `frame-rate=60`, `0` crashes, `0` errors, `0` dropped input buffers, and `[RTP] Observed RTP Marker bit (M=1) on PT=33 stream` (`flushOnMarker` remains `false` until end-of-frame alignment is confirmed).
     - **Balanced (16-frame queue + `.low_latency`)**: sustained **`59.4–59.8 FPS`**, `1` startup overflow (`0` steady), `2` IDRs (`0` steady), `gfxinfo` `11.87%` jank (`24 ms` p90 / `42 ms` p95 / `200 ms` p99 / `14 ms` GPU p99), UI thread `< 1%` CPU.
     - **Ultra-Low Latency (4-frame queue + `.low_latency`)**: confirmed active in `secondscreen_prefs.xml`; `57.8–58.9 FPS` between 2.4 GHz clumps, brief dips (`37–43 FPS`) on `4/4` clump overflows (`5` logged / `5` suppressed, `4` IDRs). (Recommendation: `Balanced` on 2.4 GHz, `Ultra-Low Latency` + `720p` on 2.4 GHz or `1080p` on 5 GHz.)
@@ -1174,3 +1175,30 @@ sequenceDiagram
 - **Git Tag**: [`v1.6.1`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.6.1)
 - **Summary**: Integrates `fix/p2p-uibc-touch` (P2P socket binding, HIDC absolute mouse & stylus/palm routing, security/concurrency hardening, 2.4 GHz telemetry & bitrate cap, hardware low-latency decoder selection with `KEY_FRAME_RATE = 60`, burst-overflow IDR protection, RTP OOO loss recovery, hardware HEVC capability gate, theme persistence, lint cleanup, and auto-hiding fullscreen overlay pill revealed via notification bar / top-edge swipe).
 - **Verification**: `100` unit tests passing per variant (`0` failures, `0` skipped), `0` lint errors (`12` warnings), clean debug + release builds, and live OnePlus Pad 2 + Windows 11 Direct P2P verification (`59.4–59.8 FPS` steady in `Balanced` + `c2.qti.avc.decoder.low_latency`).
+
+### Repo Hygiene & Privacy Rules (`chore/repo-hygiene`)
+- Scrubbed local Windows user path, ADB device serial, P2P MAC, and LAN/P2P DHCP IPs from [`GEMINI.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/GEMINI.md) and [`README.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/README.md) (`0` remaining matches outside unit tests).
+- Tightened [`.gitignore`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.gitignore) (`.kotlin/`, `.env`, `.env.*`, `google-services.json`, `*.p12`, `*.pfx`, `*.pem`, `*.key`, `*.hprof`, `*.pcap`, `*.zip`) and removed unreferenced `tablet_screen.png` (`465 KB`).
+- Added explicit Repo Privacy & Hygiene rules to [`.agents/rules/git-workflow.md`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.agents/rules/git-workflow.md) (Sections 8 & 17) and this context file.
+
+### Post-v1.6.1 Hardening & Modernization Series (Integrated into `dev`)
+1. **`chore/verify-rtp-marker-flush`**: Added zero-overhead one-shot RTP `M=1` vs next-`PUSI` alignment probe (`onMarkerProbeResult`) in [`TsDemuxer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/TsDemuxer.kt) wired to `SecondScreenService.addLog()` + `testTsDemuxerMarkerAlignmentProbe` (`flushOnMarker` remains `false` pending live 200-sample probe confirmation).
+2. **`chore/supply-chain-ci`**: Enabled `dependencyLocking { lockAllConfigurations() }` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts), generated `app/gradle.lockfile` + `settings-gradle.lockfile`, and added least-privilege `osv-scan` (`google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.1`, `upload-sarif: false`) to [`.github/workflows/ci.yml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/.github/workflows/ci.yml).
+3. **`chore/sdk-36-upgrade`**: Upgraded `compileSdk` & `targetSdk` `34 → 36` (keeping AGP `8.13.2`, Gradle `8.14.8`, Kotlin `2.0.20`), enabled `enableEdgeToEdge()` synced with `ThemeState` in [`MainActivity.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/MainActivity.kt), removed deprecated bar color items in [`themes.xml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/res/values/themes.xml), added status-bar/cutout insets to [`TopBar.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/components/TopBar.kt), replaced `ViewCompat.setOnApplyWindowInsetsListener(LocalView.current)` in [`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt) with Compose `WindowInsets.statusBars`, and added `displayCutoutPadding()`. Cleared `OldTargetApi` lint warning.
+4. **`refactor/i18n-strings`**: Extracted user-facing UI strings across `NavTab`, `TopBar`, `MainAppScaffold`, `HomeScreen`, `SessionScreen`, `MirrorScreen`, and `SettingsScreen` into [`strings.xml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/res/values/strings.xml). (`DeveloperScreen` raw telemetry/JSON and protocol tokens left unchanged intentionally.)
+5. **Local Branch Pruning**: Removed merged local branches cleanly via `git branch -d` (kept `main`, `dev`, and `origin` untouched).
+- **Verification**: `.\gradlew.bat test lint assembleDebug assembleRelease`: `BUILD SUCCESSFUL` (`101` unit tests per variant, `0` failures, `0` errors, `0` skipped; `lint`: `0` errors, `11` warnings). Note: live OnePlus Pad 2 hardware re-test of SDK 36 edge-to-edge/cutouts/theme icons and the 200-sample `M=1` probe output awaits next install/cast.
+
+### Post-Dev Review Fixes (`fix/post-dev-review`)
+- **Round 1 Review (`4294632b`) → Parallel Fix Agents (`ab9afc4e`, `d5e290ec`) → Round 2 Review (`4137cd0a`, `PASS WITH NOTES` + final `MainActivity` fix)**:
+  - **Selective Gradle Locking ([`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts))**: Excluded `_internal-*`, `kotlinNative`, and `kotlinBuildToolsApi` host/UTP configs from locking (`app/gradle.lockfile` shrunk `247 → 112` lines, `0` `netty`/`grpc`/`gson:2.8` entries); removed orphaned `settings-gradle.lockfile`.
+  - **Marker Probe Hardening ([`TsDemuxer.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/media/TsDemuxer.kt), [`SecondScreenService.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/service/SecondScreenService.kt), [`ProtocolTest.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/test/java/com/example/pad2display/ProtocolTest.kt))**: Invoked `onMarkerProbeResult` outside `synchronized(this)`, ignored duplicate continuation TS packets and CC discontinuities in probe stats, shortened release log line below `120` chars, and added `testTsDemuxerMarkerProbeSkipsDuplicatesAndDiscontinuity` (asserts `!Thread.holdsLock(demuxer)`).
+  - **Edge-to-Edge, Cutouts & i18n ([`FullscreenPlayerScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/FullscreenPlayerScreen.kt), [`MainActivity.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/MainActivity.kt), [`MainAppScaffold.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/MainAppScaffold.kt), [`SessionScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/SessionScreen.kt), [`SettingsScreen.kt`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/java/com/example/pad2display/ui/SettingsScreen.kt), [`strings.xml`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/src/main/res/values/strings.xml))**: Forced white system-bar icons over black fullscreen canvas with restore in `onDispose`, changed `MainActivity` icon sync from `SideEffect` to `LaunchedEffect(useLightSystemBarIcons)` so recompositions cannot clobber fullscreen icons, wrapped `statusBars.getTop(density) > 0` in `derivedStateOf`, added horizontal `displayCutout` insets to `Scaffold`, converted `String`-based segmented controls to `Boolean`, and suppressed `Typos` on `.ps1` in `strings.xml`.
+- **Verification**: `.\gradlew.bat test lint assembleDebug assembleRelease`: `BUILD SUCCESSFUL` (`102` unit tests per variant, `0` failures, `0` errors, `0` skipped; `lint`: `0` errors, `10` warnings). Live OnePlus Pad 2 check confirmed dual-install conflict (`com.example.pad2display` release holding `:7236` vs `com.example.pad2display.debug` getting `EADDRINUSE`) and dead `WfdShellHelper` (restarted UID 2000 PID cleanly via `tools/enable-wfd-p2p.ps1`).
+
+### Production Release v1.7.0: SDK 36 Edge-to-Edge, Supply-Chain CI & i18n (`fix/release-v1.7.0`)
+- **Version**: `1.7.0` (`versionCode = 10` in [`app/build.gradle.kts`](file:///D:/CODE_PLAYGROUND/SCREEN_MIRROR/app/build.gradle.kts#L15-L16))
+- **Release Branch**: `main`
+- **Git Tag**: [`v1.7.0`](https://github.com/abhi200110/Second_Screen/releases/tag/v1.7.0)
+- **Summary**: Upgrades `compileSdk`/`targetSdk` `34 → 36` with full edge-to-edge + cutout inset support and theme-synced status-bar icons; adds selective Gradle dependency locking (`app/gradle.lockfile`) and least-privilege SHA-pinned `osv-scanner-action` (`v2.8.1`) in CI; extracts Compose UI strings into `strings.xml` with `Boolean`-backed segmented controls; hardens `TsDemuxer` one-shot `M=1` marker alignment probe; scrubs local identifiers and tightens repo privacy rules & `.gitignore`.
+- **Verification**: GitHub Actions CI run `52305533942` (`5b7a5ac`): **`Android Test, Lint & Build` `success`**, **`OSV Vulnerability Scan` `success` (`0` CVEs)**; `102/102` unit tests per variant, `0` lint errors (`10` warnings). Live OnePlus Pad 2 (`<device-serial>`, Android 17 / SDK 37) verified `EDGE_TO_EDGE_ENFORCED` + `layoutInDisplayCutoutMode=always`, Light/Dark `TopBar` contrast and clearance above `84 px` status bar, borderless `3000×2120` fullscreen, and `9,901+` frames rendered at `1920×1280` (`c2.qti.avc.decoder.low_latency`, `0` overflows, `0` steady IDRs, `19 ms` p90 UI, `11 ms` p99 GPU, `7.76%` legacy jank).

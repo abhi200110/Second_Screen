@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,11 +18,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.example.pad2display.diagnostic.P2pDiagnosticsController
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.service.MirrorConnectionMode
 import com.example.pad2display.service.SecondScreenService
+import com.example.pad2display.ui.LovableTheme
 import com.example.pad2display.ui.MainAppScaffold
 import com.example.pad2display.ui.SecondScreenTheme
 import com.example.pad2display.ui.ThemeState
@@ -35,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         ThemeState.init(this)
         p2pController = P2pDiagnosticsController(this)
         if (BuildConfig.DEBUG) {
@@ -47,6 +52,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             SecondScreenTheme {
                 val context = LocalContext.current
+                val view = LocalView.current
+                val useLightSystemBarIcons = !LovableTheme.colors.isDark
+                LaunchedEffect(useLightSystemBarIcons) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = useLightSystemBarIcons
+                    controller.isAppearanceLightNavigationBars = useLightSystemBarIcons
+                }
                 val service by SecondScreenService.instance.collectAsState()
                 val p2pData by p2pController.p2pStateFlow.collectAsState()
                 val activeMode = service?.connectionMode?.collectAsState()?.value

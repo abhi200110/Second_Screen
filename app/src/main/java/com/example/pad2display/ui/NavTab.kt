@@ -1,5 +1,6 @@
 package com.example.pad2display.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.Dashboard
@@ -12,19 +13,20 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.pad2display.R
 
 /**
  * 5 Primary Navigation Tabs as specified in the Lovable UX Design Reference:
  * Overview, Session, Mirror, Diagnostics, Settings.
  */
 enum class NavTab(
-    val title: String,
+    @StringRes val titleRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    OVERVIEW("Overview", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    SESSION("Session", Icons.Filled.Cable, Icons.Outlined.Cable),
-    MIRROR("Mirror", Icons.Filled.Tv, Icons.Outlined.Tv),
-    DIAGNOSTICS("Diagnostics", Icons.Filled.Speed, Icons.Outlined.Speed),
-    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+    OVERVIEW(R.string.nav_overview, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    SESSION(R.string.nav_session, Icons.Filled.Cable, Icons.Outlined.Cable),
+    MIRROR(R.string.nav_mirror, Icons.Filled.Tv, Icons.Outlined.Tv),
+    DIAGNOSTICS(R.string.nav_diagnostics, Icons.Filled.Speed, Icons.Outlined.Speed),
+    SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
 }

@@ -9,11 +9,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
@@ -30,9 +37,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pad2display.R
 import com.example.pad2display.service.ConnectionState
 import com.example.pad2display.ui.LovableTheme
 import com.example.pad2display.ui.NavTab
@@ -61,6 +70,11 @@ fun SecondScreenTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -90,7 +104,7 @@ fun SecondScreenTopBar(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 Text(
-                    text = "SecondScreen",
+                    text = stringResource(R.string.brand_name),
                     color = LovableTheme.colors.foreground,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -106,7 +120,7 @@ fun SecondScreenTopBar(
                     border = BorderStroke(1.dp, LovableTheme.colors.line)
                 ) {
                     Text(
-                        text = "RECEIVER",
+                        text = stringResource(R.string.badge_receiver),
                         color = LovableTheme.colors.muted,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
@@ -146,15 +160,16 @@ fun SecondScreenTopBar(
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val tabTitle = stringResource(tab.titleRes)
                             Icon(
                                 imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.title,
+                                contentDescription = tabTitle,
                                 tint = tabTextColor,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = tab.title,
+                                text = tabTitle,
                                 color = tabTextColor,
                                 fontSize = 12.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
@@ -185,10 +200,10 @@ fun SecondScreenTopBar(
                     Spacer(modifier = Modifier.width(7.dp))
                     Text(
                         text = when {
-                            isStreaming -> "Connected"
-                            isConnecting -> "Connecting..."
-                            connectionState == ConnectionState.DISCONNECTED -> "Receiver offline"
-                            else -> "Receiver online"
+                            isStreaming -> stringResource(R.string.status_connected)
+                            isConnecting -> stringResource(R.string.status_connecting)
+                            connectionState == ConnectionState.DISCONNECTED -> stringResource(R.string.status_receiver_offline)
+                            else -> stringResource(R.string.status_receiver_online)
                         },
                         color = when {
                             isStreaming -> LovableTheme.colors.accent
@@ -214,7 +229,7 @@ fun SecondScreenTopBar(
             ) {
                 Icon(
                     imageVector = if (LovableTheme.colors.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                    contentDescription = "Toggle Theme",
+                    contentDescription = stringResource(R.string.cd_toggle_theme),
                     tint = LovableTheme.colors.muted,
                     modifier = Modifier.size(16.dp)
                 )

@@ -5,14 +5,20 @@ import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,10 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pad2display.BuildConfig
+import com.example.pad2display.R
 import com.example.pad2display.media.DisplayRotationLock
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.LatencyProfile
@@ -223,19 +231,20 @@ fun MainAppScaffold(
                             .filter { isDeveloperModeEnabled || it != NavTab.DIAGNOSTICS }
                             .forEach { tab ->
                             val isSelected = currentTab == tab
+                            val tabTitle = stringResource(tab.titleRes)
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = { currentTab = tab },
                                 icon = {
                                     Icon(
                                         imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.title,
+                                        contentDescription = tabTitle,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
                                 label = {
                                     Text(
-                                        text = tab.title,
+                                        text = tabTitle,
                                         fontSize = 10.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
@@ -253,6 +262,9 @@ fun MainAppScaffold(
                 }
             },
             containerColor = LovableTheme.colors.background,
+            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(
+                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+            ),
             modifier = Modifier.fillMaxSize()
         ) { innerPadding ->
             Box(

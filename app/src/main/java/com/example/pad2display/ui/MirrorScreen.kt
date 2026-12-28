@@ -49,11 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.pad2display.R
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.VideoFormatInfo
 import com.example.pad2display.service.ConnectionState
@@ -99,7 +101,7 @@ fun MirrorScreen(
         // Top Header
         Column(modifier = Modifier.padding(bottom = 16.dp)) {
             Text(
-                text = "Mirror",
+                text = stringResource(R.string.nav_mirror),
                 color = LovableTheme.colors.foreground,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
@@ -107,7 +109,7 @@ fun MirrorScreen(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Your PC, on your tablet.",
+                text = stringResource(R.string.mirror_subtitle),
                 color = LovableTheme.colors.muted,
                 fontSize = 13.sp
             )
@@ -118,14 +120,14 @@ fun MirrorScreen(
             LovablePanel(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(24.dp)) {
                     Text(
-                        text = "Nothing to mirror",
+                        text = stringResource(R.string.mirror_empty_title),
                         color = LovableTheme.colors.foreground,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Mirroring appears once a PC is streaming.",
+                        text = stringResource(R.string.mirror_empty_desc),
                         color = LovableTheme.colors.muted,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
@@ -142,7 +144,7 @@ fun MirrorScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Find a PC", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.action_find_pc), color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -222,7 +224,7 @@ fun MirrorScreen(
                             LovableStatusDot(live = true, small = true)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "MIRRORING",
+                                text = stringResource(R.string.mirror_badge_mirroring),
                                 color = LovableTheme.colors.primary,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
@@ -232,7 +234,7 @@ fun MirrorScreen(
                         }
 
                         Text(
-                            text = "${videoFormat?.dimensionsLabel ?: "Waiting for video"} · $streamFps FPS",
+                            text = "${videoFormat?.dimensionsLabel ?: stringResource(R.string.mirror_waiting_video)} · $streamFps FPS",
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace
@@ -289,7 +291,7 @@ fun MirrorScreen(
                                 modifier = Modifier.clickable { onNavigateTab(NavTab.SESSION) }
                             ) {
                                 Text(
-                                    text = "CONTROLS",
+                                    text = stringResource(R.string.mirror_btn_controls),
                                     color = LovableTheme.colors.foreground,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -308,7 +310,7 @@ fun MirrorScreen(
                                 modifier = Modifier.clickable { onNavigateTab(NavTab.DIAGNOSTICS) }
                             ) {
                                 Text(
-                                    text = "DIAGNOSTICS",
+                                    text = stringResource(R.string.mirror_btn_diagnostics),
                                     color = LovableTheme.colors.foreground,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -337,7 +339,7 @@ fun MirrorScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "FULLSCREEN",
+                                        text = stringResource(R.string.mirror_btn_fullscreen),
                                         color = Color.White,
                                         fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace,
@@ -356,7 +358,7 @@ fun MirrorScreen(
                                 modifier = Modifier.clickable { onDisconnect() }
                             ) {
                                 Text(
-                                    text = "DISCONNECT",
+                                    text = stringResource(R.string.mirror_btn_disconnect),
                                     color = LovableTheme.colors.danger,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,

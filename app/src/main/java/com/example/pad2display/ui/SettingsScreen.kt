@@ -24,10 +24,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pad2display.R
 import com.example.pad2display.media.DisplayScaleMode
 import com.example.pad2display.media.LatencyProfile
 import com.example.pad2display.media.ResolutionPreference
@@ -61,8 +63,6 @@ fun SettingsScreen(
     onToggleAudioMuted: (Boolean) -> Unit = {},
     onToggleDeveloperMode: (Boolean) -> Unit = {}
 ) {
-    val selectedAudioRouting = if (isAudioMuted) "Mute" else "Speaker"
-
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
     ) {
@@ -77,7 +77,7 @@ fun SettingsScreen(
             // Top Header
             Column(modifier = Modifier.padding(bottom = 16.dp)) {
                 Text(
-                    text = "Settings",
+                    text = stringResource(R.string.nav_settings),
                     color = LovableTheme.colors.foreground,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
@@ -85,7 +85,7 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Make this workspace yours.",
+                    text = stringResource(R.string.settings_subtitle),
                     color = LovableTheme.colors.muted,
                     fontSize = 13.sp
                 )
@@ -112,7 +112,7 @@ fun SettingsScreen(
                         resolutionPreference = resolutionPreference,
                         latencyProfile = latencyProfile,
                         scaleMode = scaleMode,
-                        selectedAudioRouting = selectedAudioRouting,
+                        isAudioMuted = isAudioMuted,
                         onSelectResolution = onSelectResolution,
                         onSelectLatencyProfile = onSelectLatencyProfile,
                         onSelectScaleMode = onSelectScaleMode,
@@ -142,7 +142,7 @@ fun SettingsScreen(
                     resolutionPreference = resolutionPreference,
                     latencyProfile = latencyProfile,
                     scaleMode = scaleMode,
-                    selectedAudioRouting = selectedAudioRouting,
+                    isAudioMuted = isAudioMuted,
                     onSelectResolution = onSelectResolution,
                     onSelectLatencyProfile = onSelectLatencyProfile,
                     onSelectScaleMode = onSelectScaleMode,
@@ -172,24 +172,27 @@ fun SettingsScreen(
 private fun SettingsAppearancePanel(modifier: Modifier = Modifier) {
     LovablePanel(modifier = modifier) {
         Column(modifier = Modifier.padding(20.dp)) {
-            LovableLabel(text = "Appearance")
+            LovableLabel(text = stringResource(R.string.settings_appearance_title))
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Switch between day and night mode, or follow your device setting.",
+                text = stringResource(R.string.settings_appearance_desc),
                 color = LovableTheme.colors.muted,
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.height(10.dp))
             val context = LocalContext.current
+            val lightLabel = stringResource(R.string.settings_theme_light)
+            val darkLabel = stringResource(R.string.settings_theme_dark)
+            val systemLabel = stringResource(R.string.settings_theme_system)
             LovableSegmentedControl(
                 options = listOf(AppThemeMode.LIGHT, AppThemeMode.DARK, AppThemeMode.SYSTEM),
                 selectedOption = ThemeState.themeMode,
                 onOptionSelected = { ThemeState.updateThemeMode(it, context) },
                 labelProvider = { mode ->
                     when (mode) {
-                        AppThemeMode.LIGHT -> "Light"
-                        AppThemeMode.DARK -> "Dark"
-                        AppThemeMode.SYSTEM -> "System"
+                        AppThemeMode.LIGHT -> lightLabel
+                        AppThemeMode.DARK -> darkLabel
+                        AppThemeMode.SYSTEM -> systemLabel
                     }
                 }
             )
@@ -201,13 +204,13 @@ private fun SettingsAppearancePanel(modifier: Modifier = Modifier) {
 private fun SettingsDevicePanel(modifier: Modifier = Modifier) {
     LovablePanel(modifier = modifier) {
         Column(modifier = Modifier.padding(20.dp)) {
-            LovableLabel(text = "Device")
+            LovableLabel(text = stringResource(R.string.settings_device_title))
             Spacer(modifier = Modifier.height(10.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DeviceInfoRow(label = "Receiver model", value = "${Build.MANUFACTURER} ${Build.MODEL}")
-                DeviceInfoRow(label = "Android OS", value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-                DeviceInfoRow(label = "Hardware Decoder", value = "MediaCodec AVC / HEVC Low-Latency")
+                DeviceInfoRow(label = stringResource(R.string.settings_device_model), value = "${Build.MANUFACTURER} ${Build.MODEL}")
+                DeviceInfoRow(label = stringResource(R.string.settings_device_os), value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                DeviceInfoRow(label = stringResource(R.string.settings_device_decoder), value = stringResource(R.string.settings_device_decoder_value))
             }
         }
     }
@@ -218,7 +221,7 @@ private fun SettingsStreamingPanel(
     resolutionPreference: ResolutionPreference,
     latencyProfile: LatencyProfile,
     scaleMode: DisplayScaleMode,
-    selectedAudioRouting: String,
+    isAudioMuted: Boolean,
     onSelectResolution: (ResolutionPreference) -> Unit,
     onSelectLatencyProfile: (LatencyProfile) -> Unit,
     onSelectScaleMode: (DisplayScaleMode) -> Unit,
@@ -227,7 +230,7 @@ private fun SettingsStreamingPanel(
 ) {
     LovablePanel(modifier = modifier) {
         Column(modifier = Modifier.padding(20.dp)) {
-            LovableLabel(text = "Preferred Resolution")
+            LovableLabel(text = stringResource(R.string.settings_resolution_title))
             Spacer(modifier = Modifier.height(10.dp))
             LovableSegmentedControl(
                 options = listOf(
@@ -251,7 +254,7 @@ private fun SettingsStreamingPanel(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            LovableLabel(text = "Latency Profile")
+            LovableLabel(text = stringResource(R.string.settings_latency_title))
             Spacer(modifier = Modifier.height(10.dp))
             LovableSegmentedControl(
                 options = listOf(
@@ -272,7 +275,12 @@ private fun SettingsStreamingPanel(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            LovableLabel(text = "Default Scaling")
+            val fitLabel = stringResource(R.string.scale_fit)
+            val fillLabel = stringResource(R.string.scale_fill)
+            val stretchLabel = stringResource(R.string.scale_stretch)
+            val speakerLabel = stringResource(R.string.audio_speaker)
+            val muteLabel = stringResource(R.string.audio_mute)
+            LovableLabel(text = stringResource(R.string.settings_scaling_title))
             Spacer(modifier = Modifier.height(10.dp))
             LovableSegmentedControl(
                 options = listOf(DisplayScaleMode.FIT, DisplayScaleMode.FILL_CROP, DisplayScaleMode.STRETCH),
@@ -280,21 +288,22 @@ private fun SettingsStreamingPanel(
                 onOptionSelected = onSelectScaleMode,
                 labelProvider = { mode ->
                     when (mode) {
-                        DisplayScaleMode.FIT -> "Fit (Aspect)"
-                        DisplayScaleMode.FILL_CROP -> "Fill (Zero Bars)"
-                        DisplayScaleMode.STRETCH -> "Stretch"
+                        DisplayScaleMode.FIT -> fitLabel
+                        DisplayScaleMode.FILL_CROP -> fillLabel
+                        DisplayScaleMode.STRETCH -> stretchLabel
                     }
                 }
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            LovableLabel(text = "Audio Routing")
+            LovableLabel(text = stringResource(R.string.session_audio_routing))
             Spacer(modifier = Modifier.height(10.dp))
             LovableSegmentedControl(
-                options = listOf("Speaker", "Mute"),
-                selectedOption = selectedAudioRouting,
-                onOptionSelected = { onToggleAudioMuted(it == "Mute") }
+                options = listOf(false, true),
+                selectedOption = isAudioMuted,
+                onOptionSelected = onToggleAudioMuted,
+                labelProvider = { muted -> if (muted) muteLabel else speakerLabel }
             )
         }
     }
@@ -316,32 +325,32 @@ private fun SettingsBehaviourPanel(
 ) {
     LovablePanel(modifier = modifier) {
         Column(modifier = Modifier.padding(20.dp)) {
-            LovableLabel(text = "Behaviour & Ergonomics")
+            LovableLabel(text = stringResource(R.string.settings_behaviour_title))
             Spacer(modifier = Modifier.height(10.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LovableToggle(
-                    label = "Keep screen awake while streaming",
+                    label = stringResource(R.string.settings_toggle_awake),
                     checked = keepScreenAwake,
                     onCheckedChange = onToggleKeepScreenAwake
                 )
                 LovableToggle(
-                    label = "Smart Double-Click (Tap to open Windows apps)",
+                    label = stringResource(R.string.settings_toggle_smart_double),
                     checked = smartDoubleClick,
                     onCheckedChange = onToggleSmartDoubleClick
                 )
                 LovableToggle(
-                    label = "Coordinate stabilization (Anti-finger-jitter)",
+                    label = stringResource(R.string.settings_toggle_stabilizer),
                     checked = doubleTapStabilizer,
                     onCheckedChange = onToggleDoubleTapStabilizer
                 )
                 LovableToggle(
-                    label = "Long-Press right click (Windows context menu)",
+                    label = stringResource(R.string.settings_toggle_long_press),
                     checked = longPressRightClick,
                     onCheckedChange = onToggleLongPressRightClick
                 )
                 LovableToggle(
-                    label = "Show developer diagnostics tab",
+                    label = stringResource(R.string.settings_toggle_developer),
                     checked = isDeveloperModeEnabled,
                     onCheckedChange = onToggleDeveloperMode
                 )
