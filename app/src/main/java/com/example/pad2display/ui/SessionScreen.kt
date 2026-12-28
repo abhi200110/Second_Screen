@@ -268,11 +268,10 @@ fun SessionScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf(speakerLabel, muteLabel),
-                        selectedOption = if (isAudioMuted) muteLabel else speakerLabel,
-                        onOptionSelected = { mode ->
-                            onToggleAudioMute(mode == muteLabel)
-                        }
+                        options = listOf(false, true),
+                        selectedOption = isAudioMuted,
+                        onOptionSelected = onToggleAudioMute,
+                        labelProvider = { muted -> if (muted) muteLabel else speakerLabel }
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -290,12 +289,12 @@ fun SessionScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LovableSegmentedControl(
-                        options = listOf(touchStylusLabel, viewOnlyLabel),
-                        selectedOption = if (isTouchEnabled) touchStylusLabel else viewOnlyLabel,
-                        onOptionSelected = { mode ->
-                            val wantTouch = mode == touchStylusLabel
+                        options = listOf(true, false),
+                        selectedOption = isTouchEnabled,
+                        onOptionSelected = { wantTouch ->
                             if (wantTouch != isTouchEnabled) onToggleTouch()
-                        }
+                        },
+                        labelProvider = { touchEnabled -> if (touchEnabled) touchStylusLabel else viewOnlyLabel }
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))

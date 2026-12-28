@@ -99,6 +99,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -164,6 +165,10 @@ fun FullscreenPlayerScreen(
     DisposableEffect(context, view) {
         val window = (context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val wasLightStatusBars = controller?.isAppearanceLightStatusBars ?: false
+        val wasLightNavBars = controller?.isAppearanceLightNavigationBars ?: false
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
 
@@ -184,12 +189,17 @@ fun FullscreenPlayerScreen(
             if (view.viewTreeObserver.isAlive) {
                 view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
             }
+            controller?.isAppearanceLightStatusBars = wasLightStatusBars
+            controller?.isAppearanceLightNavigationBars = wasLightNavBars
             controller?.show(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
         }
     }
 
     // Observe status-bar visibility via Compose WindowInsets (never overwrite AndroidComposeView's listener!)
-    val isStatusBarVisible = WindowInsets.statusBars.getTop(density) > 0
+    val statusBarInsets = WindowInsets.statusBars
+    val isStatusBarVisible by remember(statusBarInsets, density) {
+        derivedStateOf { statusBarInsets.getTop(density) > 0 }
+    }
     var lastStatusBarVisible by remember { mutableStateOf(isStatusBarVisible) }
     LaunchedEffect(isStatusBarVisible) {
         if (isStatusBarVisible && !lastStatusBarVisible) {

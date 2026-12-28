@@ -63,10 +63,6 @@ fun SettingsScreen(
     onToggleAudioMuted: (Boolean) -> Unit = {},
     onToggleDeveloperMode: (Boolean) -> Unit = {}
 ) {
-    val speakerLabel = stringResource(R.string.audio_speaker)
-    val muteLabel = stringResource(R.string.audio_mute)
-    val selectedAudioRouting = if (isAudioMuted) muteLabel else speakerLabel
-
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
     ) {
@@ -116,7 +112,7 @@ fun SettingsScreen(
                         resolutionPreference = resolutionPreference,
                         latencyProfile = latencyProfile,
                         scaleMode = scaleMode,
-                        selectedAudioRouting = selectedAudioRouting,
+                        isAudioMuted = isAudioMuted,
                         onSelectResolution = onSelectResolution,
                         onSelectLatencyProfile = onSelectLatencyProfile,
                         onSelectScaleMode = onSelectScaleMode,
@@ -146,7 +142,7 @@ fun SettingsScreen(
                     resolutionPreference = resolutionPreference,
                     latencyProfile = latencyProfile,
                     scaleMode = scaleMode,
-                    selectedAudioRouting = selectedAudioRouting,
+                    isAudioMuted = isAudioMuted,
                     onSelectResolution = onSelectResolution,
                     onSelectLatencyProfile = onSelectLatencyProfile,
                     onSelectScaleMode = onSelectScaleMode,
@@ -225,7 +221,7 @@ private fun SettingsStreamingPanel(
     resolutionPreference: ResolutionPreference,
     latencyProfile: LatencyProfile,
     scaleMode: DisplayScaleMode,
-    selectedAudioRouting: String,
+    isAudioMuted: Boolean,
     onSelectResolution: (ResolutionPreference) -> Unit,
     onSelectLatencyProfile: (LatencyProfile) -> Unit,
     onSelectScaleMode: (DisplayScaleMode) -> Unit,
@@ -304,9 +300,10 @@ private fun SettingsStreamingPanel(
             LovableLabel(text = stringResource(R.string.session_audio_routing))
             Spacer(modifier = Modifier.height(10.dp))
             LovableSegmentedControl(
-                options = listOf(speakerLabel, muteLabel),
-                selectedOption = selectedAudioRouting,
-                onOptionSelected = { onToggleAudioMuted(it == muteLabel) }
+                options = listOf(false, true),
+                selectedOption = isAudioMuted,
+                onOptionSelected = onToggleAudioMuted,
+                labelProvider = { muted -> if (muted) muteLabel else speakerLabel }
             )
         }
     }
